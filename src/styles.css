@@ -1,0 +1,210 @@
+/* All colors come from the Dictionary of Color Combinations (dictionaryofcolorcombinations.com).
+   Seats use combination #257; neutrals are its Black, White, Neutral Gray and Cream Yellow swatches. */
+:root {
+  --black: #111314;
+  --white: #ffffff;
+  --gray: #b6bfc1;
+  --red: #e31f26;
+  --yellow: #fcb315;
+  --blue: #006eb8;
+  --violet: #a36aa5;
+  --cream: #fdbf68;
+  --line: rgb(182 191 193 / .2);
+  --surface: rgb(255 255 255 / .05);
+  --app-bg: repeating-linear-gradient(45deg, rgb(182 191 193 / .09) 0 1px, transparent 1px 12px) var(--black);
+  font-family: Roboto, system-ui, sans-serif;
+  color: var(--white);
+  background: var(--app-bg);
+  font-synthesis: none;
+  /* One baseline: the app is a fixed 41 × 23.4375rem landscape canvas (656 × 375px at 16px) scaled to the frame.
+     Every other size is rem/em, so the whole UI scales as one and anything that fits the canvas fits every screen. */
+  --frame-w: 100vw;
+  --frame-h: 100dvh;
+  font-size: min(calc(var(--frame-h) / 23.4375), calc(var(--frame-w) / 41));
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
+button:disabled { cursor: not-allowed; opacity: .48; }
+
+.rotate-prompt { display: none; }
+.wordmark { font-weight: 700; font-size: .9rem; letter-spacing: .14em; white-space: nowrap; }
+.wordmark span { color: var(--yellow); }
+.primary-button { width: 100%; min-height: 3.5rem; border: 0; border-radius: 3px; background: var(--yellow); color: var(--black); font-weight: 700; font-size: .82rem; padding: 1rem 1.25rem; display: flex; justify-content: space-between; align-items: center; }
+.primary-button:not(:disabled):hover { background: var(--cream); }
+
+.game-screen { background: var(--app-bg); color: var(--white); height: 100%; display: flex; flex-direction: column; padding: .5rem; }
+.game-header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: 0 .4rem .35rem; }
+.game-header > div { display: flex; align-items: center; gap: 1rem; }
+.game-meta, .turn-summary, .round-counter { font-size: .68rem; color: var(--gray); }
+.game-meta { overflow-wrap: anywhere; }
+.turn-summary { color: var(--yellow); white-space: nowrap; }
+.board { flex: 1; min-height: 0; position: relative; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: .5rem; container-type: size; }
+/* Cards are at most 2:1 (twice the cell height, (100cqh - gap) / 2); the active card shrinks to a square. Cards are pinned toward the board center so only the width animates. */
+.player-card { width: min(100%, calc(100cqh - .5rem)); min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; border: 2px solid transparent; padding: .25rem; transition: width .45s cubic-bezier(.2, .8, .2, 1); }
+.player-card.active { width: min(100%, calc((100cqh - .5rem) / 2)); }
+.player-card { --on-card: var(--white); }
+.player-1 { grid-area: 1 / 1; justify-self: end; background: var(--red); }
+.player-2 { grid-area: 1 / 2; justify-self: start; background: var(--yellow); --on-card: var(--black); }
+.player-3 { grid-area: 2 / 2; justify-self: start; background: var(--blue); }
+.player-4 { grid-area: 2 / 1; justify-self: end; background: var(--violet); }
+.player-1, .player-2 { transform: rotate(180deg); }
+.player-body { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
+/* Borderless tap zones over the card: 25% per side normally, 50% per side (the whole square) for the active player. */
+.player-body button { position: absolute; z-index: 1; top: 0; bottom: 0; width: 25%; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; }
+/* The player's name (and commander below it), small in the top-left corner from that player's point of view. */
+.player-label { position: absolute; top: .35rem; left: .5rem; max-width: calc(100% - 1rem); display: flex; flex-direction: column; gap: .05rem; color: rgb(255 255 255 / .7); pointer-events: none; }
+.player-name, .player-commander { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-name { font-size: .7rem; font-weight: 500; letter-spacing: .02em; }
+.player-commander { font-size: .58rem; color: rgb(255 255 255 / .55); }
+.life-icon { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+.player-body button:first-of-type { left: 0; }
+.player-body button:last-of-type { right: 0; }
+.player-card.active .player-body button { width: 50%; align-items: flex-end; padding-bottom: .25rem; }
+.player-body button:hover { background: rgb(255 255 255 / .08); }
+/* Same size on every card (based on the board, not the card); fits three digits in the active square. */
+/* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
+.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: "BBH Bartle", Georgia, serif; font-size: calc((100cqh - .5rem) / 2 * .25); line-height: 1; white-space: nowrap; }
+.pass-zone { width: max(0px, calc(100% - (100cqh - .5rem) / 2 - .5rem)); display: flex; align-items: center; justify-content: center; animation: pass-in .45s ease-out both; }
+.pass-zone.seat-1 { grid-area: 1 / 1; justify-self: start; transform: rotate(180deg); }
+.pass-zone.seat-2 { grid-area: 1 / 2; justify-self: end; transform: rotate(180deg); }
+.pass-zone.seat-3 { grid-area: 2 / 2; justify-self: end; }
+.pass-zone.seat-4 { grid-area: 2 / 1; justify-self: start; }
+@keyframes pass-in { from { opacity: 0; } }
+.pass-turn { width: 3.5rem; height: 3.5rem; border: 2px solid var(--yellow); border-radius: 6px; background: transparent; color: var(--yellow); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
+.pass-turn:hover { background: rgb(252 179 21 / .1); }
+/* The arrow points at the next player (clockwise): to the player's left for seats 1 and 3, across the table for seats 2 and 4. */
+.pass-arrow { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.seat-2 .pass-arrow, .seat-4 .pass-arrow { transform: rotate(90deg); }
+.round-counter { text-align: center; margin: .3rem 0 0; }
+
+@media (orientation: portrait) and (hover: none), (orientation: portrait) and (pointer: coarse) {
+  :root { font-size: calc(100vw / 23.4375); }
+  .game-screen, .summary-screen, .setup-modal { display: none; }
+  .rotate-prompt { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 2rem; }
+  .rotate-prompt > span { font-size: 3rem; color: var(--yellow); }
+  .rotate-prompt h1 { font-size: 2.5rem; margin: 1rem 0; }
+  .rotate-prompt p { max-width: 20rem; color: var(--gray); line-height: 1.6; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root { --frame-w: min(100vw, 216.6667dvh); --frame-h: calc(var(--frame-w) * 9 / 19.5); }
+  #root { min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: var(--gray); }
+  .app-frame { width: var(--frame-w); overflow: auto; box-shadow: 0 20px 70px rgb(0 0 0 / .35); }
+}
+
+.app-frame { position: relative; height: var(--frame-h); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+/* Pregame: a minimal full-screen modal over the (inert) board. */
+.setup-modal { position: absolute; inset: 0; z-index: 10; display: flex; align-items: stretch; justify-content: center; padding: 1.5rem 1rem; overflow: auto; background: rgb(17 19 20 / .88); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.setup-panel { width: min(100%, 34rem); margin: 0 auto; display: flex; flex-direction: column; }
+/* Steps fill the panel so the primary action can sit at the very bottom. */
+.setup-panel > form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.setup-top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: .9rem; }
+.setup-step { font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--gray); }
+.setup-panel h1 { font-size: 1.65rem; font-weight: 500; letter-spacing: -.03em; line-height: 1.1; margin: 0 0 .7rem; }
+.setup-text { color: var(--gray); font-size: .9rem; line-height: 1.5; min-height: 3em; margin: .7rem 0 .9rem; }
+.bracket-toggles { display: grid; grid-template-columns: repeat(5, 1fr); gap: .5rem; border: 0; margin: 0; padding: 0; }
+.bracket-toggle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-height: 3.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--gray); cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.bracket-toggle:hover { border-color: var(--gray); }
+.bracket-number { font-family: "BBH Bartle", Georgia, serif; font-size: 1.4rem; line-height: 1; color: var(--white); }
+.bracket-name { font-size: .6rem; max-width: 100%; overflow-wrap: anywhere; text-align: center; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.bracket-toggle:has(input:checked) { background: var(--yellow); border-color: var(--yellow); color: var(--black); }
+.bracket-toggle:has(input:checked) .bracket-number { color: var(--black); }
+.bracket-toggle:has(input:focus-visible) { outline: 3px solid var(--yellow); outline-offset: 3px; }
+.name-fields { display: grid; grid-template: auto auto / 1fr 1fr; gap: .5rem; }
+/* Seats are laid out like the board: 1 top-left, 2 top-right, 3 bottom-right, 4 bottom-left. */
+.name-field.seat-1 { grid-area: 1 / 1; }
+.name-field.seat-2 { grid-area: 1 / 2; }
+.name-field.seat-3 { grid-area: 2 / 2; }
+.name-field.seat-4 { grid-area: 2 / 1; }
+.name-field input { width: 100%; min-height: 3rem; padding: .5rem .75rem; border: 1px solid var(--line); border-left: 6px solid var(--seat); border-radius: 6px; background: var(--surface); color: var(--white); font-size: 1rem; }
+.name-field input::placeholder { color: var(--gray); opacity: .6; }
+.name-field input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.name-field.seat-1 { --seat: var(--red); }
+.name-field.seat-2 { --seat: var(--yellow); }
+.name-field.seat-3 { --seat: var(--blue); }
+.name-field.seat-4 { --seat: var(--violet); }
+.setup-error { color: var(--cream); }
+.name-fields + .setup-text { min-height: 1.5em; }
+.bracket-info p { margin: 0; }
+.bracket-info ul { display: flex; flex-wrap: wrap; gap: .3rem; list-style: none; margin: .45rem 0 0; padding: 0; }
+.bracket-info li { padding: .15rem .5rem; border: 1px solid var(--line); border-radius: 999px; font-size: .7rem; color: var(--white); white-space: nowrap; }
+/* Commander step: search and lists on the left, the chosen card (front face) on the right. */
+.commander-picker { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); gap: 1rem; margin-bottom: .9rem; }
+.commander-search { display: flex; flex-direction: column; gap: .4rem; min-height: 0; }
+.commander-search input { width: 100%; min-height: 2.5rem; padding: .5rem .75rem; border: 1px solid var(--line); border-left: 6px solid var(--seat); border-radius: 6px; background: var(--surface); color: var(--white); font-size: 1rem; }
+.commander-search input::placeholder { color: var(--gray); opacity: .6; }
+.commander-search input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.commander-picker.seat-1 { --seat: var(--red); }
+.commander-picker.seat-2 { --seat: var(--yellow); }
+.commander-picker.seat-3 { --seat: var(--blue); }
+.commander-picker.seat-4 { --seat: var(--violet); }
+.commander-list-title { display: flex; justify-content: space-between; align-items: center; gap: .5rem; font-size: .62rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gray); }
+.commander-list-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commander-list { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: .25rem; list-style: none; margin: 0; padding: 0; }
+.commander-option { width: 100%; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; padding: .4rem .6rem; border: 1px solid transparent; border-radius: 4px; background: var(--surface); color: var(--white); font-size: .8rem; text-align: left; }
+.commander-option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commander-option small { flex-shrink: 0; color: var(--gray); font-size: .65rem; font-variant-numeric: tabular-nums; }
+.commander-option:hover { border-color: var(--line); }
+.commander-option[aria-pressed="true"] { border-color: var(--yellow); }
+.commander-status { margin: 0; color: var(--gray); font-size: .8rem; line-height: 1.5; }
+.commander-preview { display: flex; flex-direction: column; align-items: center; gap: .35rem; }
+.commander-card { display: block; width: 6.3rem; aspect-ratio: 63 / 88; border-radius: .35rem; object-fit: cover; }
+.commander-card.empty { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); color: var(--gray); font-size: .7rem; }
+.commander-actions { display: flex; gap: .75rem; }
+.text-button { padding: .15rem 0; border: 0; background: none; color: var(--yellow); font-size: .62rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.text-button:hover { color: var(--cream); }
+.setup-modal .primary-button { min-height: 3rem; padding: .75rem 1.1rem; margin-top: auto; flex-shrink: 0; }
+
+/* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time. */
+.roll-value { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; }
+.roll-label { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
+.player-card.roll-loser { opacity: .35; }
+.player-card { transition: width .45s cubic-bezier(.2, .8, .2, 1), opacity .3s; }
+.roll-start { position: absolute; z-index: 2; top: 50%; left: 50%; width: 5.5rem; height: 5.5rem; transform: translate(-50%, -50%); border: 3px solid var(--black); border-radius: 50%; background: var(--yellow); color: var(--black); font-size: .85rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; box-shadow: 0 8px 30px rgb(17 19 20 / .5); animation: start-in .35s ease-out both; }
+.roll-start:hover { background: var(--cream); }
+@keyframes start-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.6); } }
+
+/* Temporary debug control, centered above the life buttons. */
+.debug-end-game { position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: .35rem .7rem; border: 1px dashed var(--gray); border-radius: 4px; background: var(--black); color: var(--gray); font-size: .65rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+
+.summary-screen { background: var(--app-bg); color: var(--white); height: 100%; display: flex; flex-direction: column; padding: .75rem 1rem; }
+.summary-content { flex: 1; display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); grid-template-rows: minmax(0, 1fr); gap: 1.5rem; padding: .5rem .4rem; min-height: 0; }
+.summary-content h1 { font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--yellow); margin: 0 0 .75rem; }
+.final-totals ul, .play-by-play ol { list-style: none; margin: 0; padding: 0; }
+.final-totals ul { display: grid; gap: .4rem; margin-bottom: .8rem; }
+.seat-chip { border-radius: 6px; padding: .35rem .7rem; display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; color: var(--white); font-size: .75rem; }
+.seat-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-chip strong { color: var(--white); font-family: "BBH Bartle", Georgia, serif; font-weight: 400; font-size: 1.25rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); }
+.seat-chip.seat-1, .seat-dot.seat-1 { background: var(--red); }
+.seat-chip.seat-2, .seat-dot.seat-2 { background: var(--yellow); }
+.seat-chip.seat-2 { color: var(--black); }
+.seat-chip.seat-3, .seat-dot.seat-3 { background: var(--blue); }
+.seat-chip.seat-4, .seat-dot.seat-4 { background: var(--violet); }
+.play-by-play { overflow: auto; min-height: 0; }
+.play-by-play h2 { font-size: .7rem; font-weight: 500; color: var(--gray); margin: .9rem 0 .35rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
+.play-by-play > ol > li:first-child h2 { margin-top: 0; }
+.log-entry { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: .6rem; padding: .3rem 0; font-size: .8rem; }
+.seat-dot { width: .6rem; height: .6rem; border-radius: 50%; }
+.log-life { color: var(--gray); font-variant-numeric: tabular-nums; }
+.log-entry time { color: var(--gray); font-size: .68rem; font-variant-numeric: tabular-nums; }
+.empty-log { color: var(--gray); font-size: .85rem; }
+.raw-log { margin-top: 1rem; font-size: .75rem; color: var(--gray); }
+.raw-log summary { cursor: pointer; }
+.raw-log pre { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: .6rem; overflow: auto; max-height: 12rem; font-size: .68rem; }
+
+/* Set by useGameInputLock while the life counter is shown: no zoom, scroll, overscroll, selection or callouts. */
+html.input-locked, html.input-locked body { overflow: hidden; overscroll-behavior: none; }
+html.input-locked * { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  .player-card { transition: none; }
+  .pass-zone, .roll-start { animation: none; }
+}
