@@ -1,11 +1,15 @@
-import { useEffect, useReducer, useState } from 'react'
+import { lazy, Suspense, useEffect, useReducer, useState } from 'react'
 import { brackets } from './brackets'
 import { loadCommanderHistory, saveCommanderHistory } from './commanderHistory'
 import { CommanderPicker } from './CommanderPicker'
+import { LifeButton } from './LifeButton'
 import { gameReducer, MAX_NAME_LENGTH, MISSING_NAME, nameKey, namesError, newGame, rollD20s, type GameState, type LifeEvent } from './game'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
 import type { Commander } from './scryfall'
 import { useGameInputLock } from './useGameInputLock'
+
+// three.js is only downloaded when the roll starts.
+const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
 
 function App() {
   return (
@@ -26,6 +30,9 @@ const prefersReducedMotion = () =>
 /** Delay before the first roll is revealed, then between reveals (ms). */
 const FIRST_REVEAL = 1000
 const REVEAL_INTERVAL = 600
+/** Delay before the first commander card flips face up, then between seats (ms). */
+const CARD_FLIP_DELAY = 300
+const CARD_FLIP_STAGGER = 150
 
 const defaultNames = (history: NameHistory, count: number) =>
   Array.from({ length: count }, (_, seat) => history.seats[seat] ?? '')
@@ -96,6 +103,7 @@ function Game() {
     let className = `player-card player-${player.id + 1}`
     if (isActive) className += ' active'
     if (rollDone) className += isWinner ? ' roll-winner' : ' roll-loser'
+    const adjust = (amount: number) => dispatch({ type: 'adjust-life', player: player.id, amount, at: new Date().toISOString() })
 
     return (
       <article className={className} key={player.id} aria-label={player.name} aria-current={isActive ? 'true' : undefined}>
@@ -105,29 +113,26 @@ function Game() {
             {player.commander && <span className="player-commander">{player.commander.name}</span>}
           </span>
           {game.phase === 'roll' && game.rolls ? (
-            <div className="roll-value">
-              <span className="life-total" aria-label={`${player.name} roll`}>
-                {player.id < shownRolls ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
-              </span>
-              {isWinner && <span className="roll-label">Goes first</span>}
+            <div className={player.id < shownRolls ? 'roll-reveal revealed' : 'roll-reveal'}>
+              <div className="roll-value">
+                <span className="life-total" aria-label={`${player.name} roll`}>
+                  {player.id < shownRolls ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
+                </span>
+                {isWinner && <span className="roll-label">Goes first</span>}
+              </div>
+              <Suspense fallback={<div className="commander-3d" />}>
+                <CommanderCard3D playerName={player.name} commander={player.commander} delay={CARD_FLIP_DELAY + player.id * CARD_FLIP_STAGGER} still={reduceMotion} />
+              </Suspense>
             </div>
           ) : inGame ? (
             <>
-              <button
-                type="button"
-                aria-label={`Decrease ${player.name} life`}
-                onClick={() => dispatch({ type: 'adjust-life', player: player.id, amount: -1, at: new Date().toISOString() })}
-              >
+              <LifeButton label={`Decrease ${player.name} life`} direction={-1} onAdjust={adjust}>
                 <svg className="life-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
-              </button>
+              </LifeButton>
               <div className="life-total" aria-label={`${player.name} life total`}>{player.life}</div>
-              <button
-                type="button"
-                aria-label={`Increase ${player.name} life`}
-                onClick={() => dispatch({ type: 'adjust-life', player: player.id, amount: 1, at: new Date().toISOString() })}
-              >
+              <LifeButton label={`Increase ${player.name} life`} direction={1} onAdjust={adjust}>
                 <svg className="life-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
-              </button>
+              </LifeButton>
             </>
           ) : (
             <div className="life-total">{player.life}</div>

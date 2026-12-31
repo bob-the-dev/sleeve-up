@@ -139,7 +139,6 @@ export function CommanderPicker({ playerName, seat, value, history, onChange }: 
           placeholder="Search Scryfall…"
           autoComplete="off"
           enterKeyHint="search"
-          autoFocus
         />
         {list}
       </div>

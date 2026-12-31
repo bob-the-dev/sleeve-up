@@ -65,6 +65,7 @@ it('guides the pod through setup and tracks life and turns', async () => {
   await enterNames(user, seatNames)
   await user.click(screen.getByRole('button', { name: /continue/i }))
   expect(screen.getByRole('heading', { name: "Player 1's commander" })).toBeInTheDocument()
+  expect(screen.getByLabelText("Search Player 1's commander")).not.toHaveFocus()
   await skipCommanders(user)
   const continueButton = screen.getByRole('button', { name: /continue/i })
   expect(continueButton).toBeDisabled()
@@ -75,7 +76,12 @@ it('guides the pod through setup and tracks life and turns', async () => {
   await user.click(continueButton)
   expect(screen.getByRole('heading', { name: 'Rule 0' })).toBeInTheDocument()
   expect(document.documentElement).not.toHaveClass('input-locked')
+  // Simulate a scroll left behind by the on-screen keyboard or a rotation.
+  Object.defineProperty(window, 'scrollY', { value: 120, configurable: true })
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   await user.click(screen.getByRole('button', { name: /roll for first player/i }))
+  expect(scrollTo).toHaveBeenCalledWith(0, 0)
+  Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
 
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /start game/i })).not.toBeInTheDocument()
@@ -263,6 +269,13 @@ it('picks a commander from Scryfall by its front face, with another version, and
 
   await skipCommanders(user)
   expect(within(screen.getByRole('article', { name: 'Player 1', hidden: true })).getByText('Esika, God of the Tree')).toBeInTheDocument()
+  await user.click(screen.getByRole('radio', { name: /bracket 2/i }))
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  await user.click(screen.getByRole('button', { name: /roll for first player/i }))
+  // Without WebGL (as in jsdom) the card falls back to its flat image.
+  const commanderCard = await screen.findByRole('img', { name: "Player 1's commander: Esika, God of the Tree" })
+  expect(commanderCard.querySelector('img')).toHaveAttribute('src', 'sld-front.jpg')
+  expect(screen.getByRole('img', { name: 'Player 2 has no commander' })).toBeInTheDocument()
   cleanup()
 
   render(<App />)
@@ -272,4 +285,29 @@ it('picks a commander from Scryfall by its front face, with another version, and
   await user.click(within(recent).getByRole('button', { name: /Esika, God of the Tree/ }))
   expect(screen.getByRole('img', { name: 'Esika, God of the Tree (Secret Lair Drop)' })).toBeInTheDocument()
   expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('changes life by 1 on a tap and by 10 per half second while held', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  render(<App />)
+  await startGame(user)
+  const total = screen.getByLabelText('Player 2 life total')
+  const decrease = screen.getByRole('button', { name: 'Decrease Player 2 life' })
+
+  await user.click(decrease)
+  expect(total).toHaveTextContent('39')
+  await user.pointer({ keys: '[MouseLeft>]', target: decrease })
+  await act(() => vi.advanceTimersByTimeAsync(300))
+  expect(total).toHaveTextContent('39')
+  await act(() => vi.advanceTimersByTimeAsync(300))
+  expect(total).toHaveTextContent('29')
+  await act(() => vi.advanceTimersByTimeAsync(500))
+  expect(total).toHaveTextContent('19')
+  await user.pointer({ keys: '[/MouseLeft]', target: decrease })
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(total).toHaveTextContent('19')
+
+  await user.click(screen.getByRole('button', { name: /end game/i }))
+  expect(screen.getByText('Player 2 took 21 damage')).toBeInTheDocument()
 })

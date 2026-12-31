@@ -17,6 +17,13 @@ export function useGameInputLock(locked: boolean) {
     root.classList.add('input-locked')
     if (viewport) viewport.content = LOCKED_VIEWPORT
 
+    // Close the on-screen keyboard and undo any scroll it (or a rotation) left behind.
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+    const resetScroll = () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0)
+    }
+    resetScroll()
+
     const prevent = (event: Event) => event.preventDefault()
     const preventZoomWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) event.preventDefault()
@@ -40,9 +47,13 @@ export function useGameInputLock(locked: boolean) {
       ['keydown', preventZoomKeys as EventListener],
     ]
     for (const [type, listener] of listeners) document.addEventListener(type, listener, options)
+    window.addEventListener('resize', resetScroll)
+    window.visualViewport?.addEventListener('resize', resetScroll)
 
     return () => {
       for (const [type, listener] of listeners) document.removeEventListener(type, listener)
+      window.removeEventListener('resize', resetScroll)
+      window.visualViewport?.removeEventListener('resize', resetScroll)
       root.classList.remove('input-locked')
       if (viewport && previousViewport !== undefined) viewport.content = previousViewport
     }

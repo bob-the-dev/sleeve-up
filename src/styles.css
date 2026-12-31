@@ -27,6 +27,10 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; }
+/* The page itself never scrolls (only lists inside the modal and summary do), and the app is pinned to the viewport,
+   so a scroll left behind by the on-screen keyboard or a rotation cannot shift it. */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+#root { position: fixed; inset: 0; }
 button, input { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
@@ -164,10 +168,30 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .setup-modal .primary-button { min-height: 3rem; padding: .75rem 1.1rem; margin-top: auto; flex-shrink: 0; }
 
 /* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time. */
+/* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time.
+   The 3D commander card first covers the d20, then slides to the side when that seat's result is revealed,
+   and the result moves to the middle of the space left beside it. */
+.roll-reveal {
+  /* The slot is 1.33× the area's inner height, so the card floats beyond its area; the 4:5 width leaves room to sway. */
+  --slot-h: calc(((100cqh - .5rem) / 2 - .5rem - 4px) * 1.33);
+  --slot-w: calc(var(--slot-h) * .8);
+  position: relative; height: 100%; width: 100%;
+}
+.roll-value, .commander-3d { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: left .55s cubic-bezier(.2, .8, .2, 1), transform .55s cubic-bezier(.2, .8, .2, 1); }
+.roll-reveal.revealed .roll-value { left: calc((100% - var(--slot-w)) / 2); }
+.roll-reveal.revealed .commander-3d { left: 100%; transform: translate(-100%, -50%); }
+.commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; }
+.commander-3d canvas { display: block; position: absolute; inset: 0; }
+.commander-3d img, .commander-3d-back { position: absolute; inset: 5% auto 5% 50%; height: 90%; aspect-ratio: 63 / 88; transform: translateX(-50%); border-radius: 5.3% / 3.8%; object-fit: cover; }
+.commander-3d-back { background: var(--app-bg); border: .15rem solid var(--yellow); }
 .roll-value { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; }
 .roll-label { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
-.player-card.roll-loser { opacity: .35; }
-.player-card { transition: width .45s cubic-bezier(.2, .8, .2, 1), opacity .3s; }
+/* Losing seats dim their area, number and name, but never their commander card. */
+.player-card { transition: width .45s cubic-bezier(.2, .8, .2, 1), box-shadow .3s; }
+.player-card.roll-loser { box-shadow: inset 0 0 0 100rem rgb(17 19 20 / .6); border-color: rgb(17 19 20 / .6); }
+/* Let the oversized commander cards float over the gaps, header and neighbouring areas during the roll. */
+.player-card:has(.roll-reveal) { overflow: visible; }
+.roll-loser .roll-value, .roll-loser .player-label { opacity: .45; transition: opacity .3s; }
 .roll-start { position: absolute; z-index: 2; top: 50%; left: 50%; width: 5.5rem; height: 5.5rem; transform: translate(-50%, -50%); border: 3px solid var(--black); border-radius: 50%; background: var(--yellow); color: var(--black); font-size: .85rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; box-shadow: 0 8px 30px rgb(17 19 20 / .5); animation: start-in .35s ease-out both; }
 .roll-start:hover { background: var(--cream); }
 @keyframes start-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.6); } }
@@ -207,4 +231,5 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
 @media (prefers-reduced-motion: reduce) {
   .player-card { transition: none; }
   .pass-zone, .roll-start { animation: none; }
+  .roll-value, .commander-3d { transition: none; }
 }
