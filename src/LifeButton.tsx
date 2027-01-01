@@ -10,11 +10,14 @@ type Props = {
   /** +1 or -1: a tap changes life by `direction`, a hold by `direction * HOLD_STEP` per step. */
   direction: 1 | -1
   onAdjust: (amount: number) => void
+  /** The change per hold step; defaults to HOLD_STEP. */
+  holdStep?: number
+  className?: string
   children: ReactNode
 }
 
-/** A life tap zone: tap for ±1, hold for ±10 (repeating every HOLD_REPEAT ms while held). */
-export function LifeButton({ label, direction, onAdjust, children }: Props) {
+/** A life (or damage) tap zone: tap for ±1, hold for ±10 (or ±holdStep), repeating every HOLD_REPEAT ms while held. */
+export function LifeButton({ label, direction, onAdjust, holdStep = HOLD_STEP, className, children }: Props) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const held = useRef(false)
   const pressing = useRef(false)
@@ -27,13 +30,14 @@ export function LifeButton({ label, direction, onAdjust, children }: Props) {
 
   const hold = () => {
     held.current = true
-    onAdjust(direction * HOLD_STEP)
+    onAdjust(direction * holdStep)
     timer.current = setTimeout(hold, HOLD_REPEAT)
   }
 
   return (
     <button
       type="button"
+      className={className}
       aria-label={label}
       onPointerDown={(event) => {
         if (event.button !== 0) return

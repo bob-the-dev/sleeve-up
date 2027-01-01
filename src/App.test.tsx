@@ -4,7 +4,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
-import { gameReducer, newGame, rollD20s, type GameState } from './game'
+import { elimination, gameReducer, nextTurn, newGame, rollD20s, type GameState } from './game'
 import { loadNameHistory, saveNameHistory } from './nameHistory'
 
 afterEach(() => {
@@ -36,15 +36,23 @@ async function skipCommanders(user: ReturnType<typeof userEvent.setup>, names = 
   await user.click(screen.getByRole('button', { name: /continue/i }))
 }
 
-async function startGame(user: ReturnType<typeof userEvent.setup>) {
+async function startGame(user: ReturnType<typeof userEvent.setup>, { damageTracking = true } = {}) {
   await enterNames(user, seatNames)
   await user.click(screen.getByRole('button', { name: /continue/i }))
   await skipCommanders(user)
   await user.click(screen.getByRole('radio', { name: /bracket 2/i }))
   await user.click(screen.getByRole('button', { name: /continue/i }))
+  const damageSwitch = screen.getByRole('switch', { name: /damage tracking/i })
+  expect(damageSwitch).toBeChecked()
+  if (!damageTracking) await user.click(damageSwitch)
   await user.click(screen.getByRole('button', { name: /roll for first player/i }))
   await act(() => vi.advanceTimersByTimeAsync(FULL_REVEAL))
   await user.click(screen.getByRole('button', { name: /start game/i }))
+}
+
+async function endGame(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Game menu' }))
+  await user.click(screen.getByRole('menuitem', { name: 'End game' }))
 }
 
 beforeEach(() => {
@@ -157,21 +165,204 @@ it('allows life totals below zero without changing other players', () => {
   expect(result.players.map((player) => player.life)).toEqual([-1, 40, 40, 40])
 })
 
-it('logs life changes per turn, merging consecutive taps into a net amount', () => {
+it('merges taps on a player less than 2 seconds apart into one life change', () => {
   let state: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
-  const at = '2026-12-31T12:00:00.000Z'
-  for (let i = 0; i < 7; i++) state = gameReducer(state, { type: 'adjust-life', player: 2, amount: -1, at })
-  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: 1, at })
-  state = gameReducer(state, { type: 'adjust-life', player: 1, amount: 3, at })
-  state = gameReducer(state, { type: 'adjust-life', player: 1, amount: -3, at })
-  state = gameReducer(state, { type: 'pass-turn' })
-  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: -2, at })
+  const at = (ms: number) => new Date(Date.UTC(2026, 11, 31, 12) + ms).toISOString()
+  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: -10, at: at(0) })
+  state = gameReducer(state, { type: 'adjust-life', player: 1, amount: 3, at: at(500) })
+  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: 1, at: at(1900) })
+  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: 1, at: at(3800) })
+  state = gameReducer(state, { type: 'adjust-life', player: 1, amount: -3, at: at(3900) })
+  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: -1, at: at(5800) })
+  state = gameReducer(state, { type: 'pass-turn', at: at(6000) })
+  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: -2, at: at(6100) })
 
   expect(state.log).toEqual([
-    { round: 1, turnPlayer: 0, player: 2, amount: -6, lifeBefore: 40, lifeAfter: 34, at },
-    { round: 1, turnPlayer: 1, player: 2, amount: -2, lifeBefore: 34, lifeAfter: 32, at },
+    { type: 'life', round: 1, turnPlayer: 0, player: 1, amount: 3, lifeBefore: 40, lifeAfter: 43, at: at(500) },
+    { type: 'life', round: 1, turnPlayer: 0, player: 2, amount: -8, lifeBefore: 40, lifeAfter: 32, at: at(3800) },
+    { type: 'life', round: 1, turnPlayer: 0, player: 1, amount: -3, lifeBefore: 43, lifeAfter: 40, at: at(3900) },
+    { type: 'life', round: 1, turnPlayer: 0, player: 2, amount: -1, lifeBefore: 32, lifeAfter: 31, at: at(5800) },
+    { type: 'pass', round: 1, from: 0, to: 1, at: at(6000) },
+    { type: 'life', round: 1, turnPlayer: 1, player: 2, amount: -2, lifeBefore: 31, lifeAfter: 29, at: at(6100) },
   ])
   expect(JSON.parse(JSON.stringify(state.log))).toEqual(state.log)
+})
+
+it('undoes the last life change or turn pass, one action at a time', () => {
+  const at = '2026-12-31T12:00:00.000Z'
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 3, startingPlayer: 0, round: 1 }
+  expect(gameReducer(state, { type: 'undo' })).toEqual(state)
+  state = gameReducer(state, { type: 'adjust-life', player: 0, amount: -7, at })
+  state = gameReducer(state, { type: 'pass-turn', at })
+  expect(state).toMatchObject({ activePlayer: 0, round: 2 })
+  state = gameReducer(state, { type: 'adjust-life', player: 0, amount: 4, at })
+  state = gameReducer(state, { type: 'adjust-life', player: 1, amount: -2, at })
+
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.players.map((player) => player.life)).toEqual([37, 40, 40, 40])
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.players[0].life).toBe(33)
+  state = gameReducer(state, { type: 'undo' })
+  expect(state).toMatchObject({ activePlayer: 3, round: 1 })
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.players[0].life).toBe(40)
+  expect(state.log).toEqual([])
+})
+
+it('shows the running change and undoes it from next to the pass button', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  render(<App />)
+  await startGame(user)
+  const undo = screen.getByRole('button', { name: 'Undo' })
+  expect(undo).toBeDisabled()
+  const decrease = screen.getByRole('button', { name: 'Decrease Player 2 life' })
+  for (let i = 0; i < 3; i++) await user.click(decrease)
+  await user.click(screen.getByRole('button', { name: 'Increase Player 2 life' }))
+  expect(screen.getByLabelText('Player 2 life change')).toHaveTextContent('−2')
+  await act(() => vi.advanceTimersByTimeAsync(2100))
+  expect(screen.queryByLabelText('Player 2 life change')).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Pass turn to Player 4' }))
+  await user.click(screen.getByRole('button', { name: "Undo pass, back to Player 3's turn" }))
+  expect(screen.getByText("Player 3's turn")).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Undo Player 2 took 2 damage' }))
+  expect(screen.getByLabelText('Player 2 life total')).toHaveTextContent('40')
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+
+  await user.click(screen.getByRole('button', { name: 'Game menu' }))
+  expect(screen.getByRole('menuitem', { name: 'End game' })).toHaveFocus()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Game menu' })).toHaveFocus()
+})
+
+it('tracks damage per source and type, with lethal commander damage, poison and life', () => {
+  const at = '2026-12-31T12:00:00.000Z'
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  const deal = (player: number, kind: 'commander' | 'combat' | 'nonCombat' | 'poison', amount: number) => {
+    state = gameReducer(state, { type: 'adjust-damage', player, kind, amount })
+  }
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  expect(gameReducer(state, { type: 'pass-turn', at })).toBe(state)
+  deal(1, 'commander', 15)
+  deal(1, 'combat', 4)
+  deal(2, 'poison', 3)
+  deal(2, 'nonCombat', 2)
+  deal(2, 'nonCombat', -5)
+  deal(0, 'nonCombat', 1)
+  expect(state.players.map((player) => player.life)).toEqual([39, 21, 40, 40])
+  state = gameReducer(state, { type: 'close-damage', at })
+  expect(state.damage).toBeNull()
+  expect(state.log).toEqual([
+    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 0, dealt: { commander: 0, combat: 0, nonCombat: 1, poison: 0 }, lifeBefore: 40, lifeAfter: 39, at },
+    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 1, dealt: { commander: 15, combat: 4, nonCombat: 0, poison: 0 }, lifeBefore: 40, lifeAfter: 21, at },
+    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 2, dealt: { commander: 0, combat: 0, nonCombat: 0, poison: 3 }, lifeBefore: 40, lifeAfter: 40, at },
+  ])
+
+  // A new opening can't take back logged damage; commander damage adds up per source.
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  deal(1, 'commander', -2)
+  expect(state.players[1].life).toBe(21)
+  deal(1, 'commander', 6)
+  expect(elimination(state, 1)).toBe('commander')
+  deal(2, 'poison', 7)
+  expect(elimination(state, 2)).toBe('poison')
+  state = gameReducer(state, { type: 'close-damage', at })
+  state = gameReducer(state, { type: 'open-damage', source: 3 })
+  // Off turn there is no combat: commander and combat damage are rejected.
+  const offTurn = state
+  deal(0, 'commander', 1)
+  deal(0, 'combat', 1)
+  expect(state).toBe(offTurn)
+  deal(0, 'nonCombat', 1)
+  state = gameReducer(state, { type: 'close-damage', at })
+  expect(gameReducer(state, { type: 'open-damage', source: 1 })).toBe(state)
+  const withOut = gameReducer(state, { type: 'open-damage', source: 0 })
+  expect(withOut.damage?.out).toEqual([false, true, true, false])
+  expect(gameReducer(withOut, { type: 'adjust-damage', player: 1, kind: 'combat', amount: 1 })).toBe(withOut)
+
+  // Eliminated players are skipped when passing; passing over the starting seat starts a new round.
+  expect(nextTurn(state, 0).next).toBe(3)
+  state = gameReducer(state, { type: 'pass-turn', at })
+  expect(state).toMatchObject({ activePlayer: 3, round: 1 })
+  state = gameReducer(state, { type: 'pass-turn', at })
+  expect(state).toMatchObject({ activePlayer: 0, round: 2 })
+
+  state = gameReducer(state, { type: 'undo' })
+  state = gameReducer(state, { type: 'undo' })
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.players[0].life).toBe(39)
+  state = gameReducer(state, { type: 'undo' })
+  expect(elimination(state, 2)).toBeNull()
+  expect(elimination(state, 1)).toBe('commander')
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.players[1].life).toBe(21)
+  expect(elimination(state, 1)).toBeNull()
+
+  state = gameReducer(state, { type: 'adjust-life', player: 3, amount: -40, at })
+  expect(elimination(state, 3)).toBe('life')
+})
+
+it('opens the damage menu from a sword and logs it in the play by play', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  // Player 1 goes first, so their damage can be combat damage.
+  vi.spyOn(Math, 'random').mockReturnValueOnce(0.99).mockReturnValueOnce(0.2).mockReturnValueOnce(0.1).mockReturnValueOnce(0.3)
+  render(<App />)
+  await startGame(user)
+  await user.click(screen.getByRole('button', { name: 'Deal damage from Player 1' }))
+  expect(screen.getByText('Damage from Player 1')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /pass turn/i })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /deal damage/i })).not.toBeInTheDocument()
+  for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Add combat damage to Player 2' }))
+  await user.click(screen.getByRole('button', { name: 'Add commander damage to Player 2' }))
+  expect(screen.getByLabelText('Player 2 combat damage')).toHaveTextContent('3')
+  expect(screen.getByLabelText('Player 2 life total')).toHaveTextContent('36')
+  await user.click(screen.getByRole('button', { name: 'Close damage from Player 1' }))
+
+  expect(screen.getByLabelText('Player 2 life total')).toHaveTextContent('36')
+  await user.click(screen.getByRole('button', { name: 'Deal damage from Player 1' }))
+  expect(screen.getByLabelText('Player 2 combat damage')).toHaveTextContent('0')
+  expect(screen.getByLabelText('Player 2 commander damage')).toHaveTextContent('1')
+  await user.click(screen.getByRole('button', { name: 'Close damage from Player 1' }))
+  expect(screen.getByRole('button', { name: 'Undo Player 1 dealt 1 commander damage and 3 combat damage to Player 2' })).toBeEnabled()
+
+  // Off turn there is no combat, so only non-combat damage and poison can be dealt.
+  await user.click(screen.getByRole('button', { name: 'Deal damage from Player 2' }))
+  expect(screen.queryByRole('button', { name: 'Add commander damage to Player 1' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Add combat damage to Player 1' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Add non-combat damage to Player 1' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Add poison to Player 1' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Close damage from Player 2' }))
+
+  // An eliminated player only shows why they are out, and gets no trackers.
+  const decrease = screen.getByRole('button', { name: 'Decrease Player 4 life' })
+  await user.pointer({ keys: '[MouseLeft>]', target: decrease })
+  await act(() => vi.advanceTimersByTimeAsync(2100))
+  await user.pointer({ keys: '[/MouseLeft]', target: decrease })
+  const fourth = screen.getByRole('article', { name: 'Player 4' })
+  expect(within(fourth).getByText('Out')).toBeInTheDocument()
+  expect(within(fourth).queryByRole('button')).not.toBeInTheDocument()
+  expect(within(fourth).queryByLabelText('Player 4 life total')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Deal damage from Player 1' }))
+  expect(within(fourth).queryByRole('button')).not.toBeInTheDocument()
+  expect(within(fourth).getByText('Out')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Close damage from Player 1' }))
+  await endGame(user)
+  expect(screen.getByText('Player 1 dealt 1 commander damage and 3 combat damage to Player 2')).toBeInTheDocument()
+  expect(screen.getByText('Took 4 combat')).toBeInTheDocument()
+})
+
+it('can turn damage tracking off before the game, leaving only + and −', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  render(<App />)
+  await startGame(user, { damageTracking: false })
+  expect(screen.queryByRole('button', { name: /deal damage/i })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Decrease Player 1 life' })).toBeInTheDocument()
+
+  const state: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0, damageTracking: false }
+  expect(gameReducer(state, { type: 'open-damage', source: 0 })).toBe(state)
 })
 
 it('ends the game and shows the play by play', async () => {
@@ -180,7 +371,7 @@ it('ends the game and shows the play by play', async () => {
   render(<App />)
   await startGame(user)
   for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: /decrease player 2 life/i }))
-  await user.click(screen.getByRole('button', { name: /end game/i }))
+  await endGame(user)
 
   const playByPlay = screen.getByRole('region', { name: 'Play by play' })
   expect(within(playByPlay).getByText("Round 1 · Player 1's turn")).toBeInTheDocument()
@@ -321,6 +512,6 @@ it('changes life by 1 on a tap and by 10 per half second while held', async () =
   await act(() => vi.advanceTimersByTimeAsync(1000))
   expect(total).toHaveTextContent('19')
 
-  await user.click(screen.getByRole('button', { name: /end game/i }))
+  await endGame(user)
   expect(screen.getByText('Player 2 took 21 damage')).toBeInTheDocument()
 })
