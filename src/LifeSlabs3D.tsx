@@ -76,8 +76,8 @@ const ETCH_DEPTH = 14
 /** How far the groove's wall on the key light's side shades its floor (CSS px). */
 const ETCH_SHADOW = 3
 /** Blur of the groove's depth (its sloped walls) and of its darkened floor's edge, as fractions of the font size. */
-const ETCH_SLOPE = 0.045
-const ETCH_FEATHER = 0.005
+const ETCH_SLOPE = 0.05
+const ETCH_FEATHER = 0.009
 /** How long the slabs take to slide off the board or back (ms). */
 const AWAY_MS = 700
 const STIFFNESS = 260
