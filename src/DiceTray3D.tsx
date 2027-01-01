@@ -15,16 +15,20 @@ import {
 } from "three";
 import { CIRCUMRADIUS, d20Geometry, d20Material, type Face, icosahedronHull, INRADIUS, shadowTexture, studioTexture } from "./d20";
 import { hasWebGL } from "./webgl";
+import { planPlacement, type Shove } from "./diePlacement";
 
 type Props = {
   /** Each seat's result: the face that ends up on top. */
   rolls: readonly number[];
   /** Each seat's die colors: the body, then any blot colors (#rrggbb). */
   colors: readonly (readonly string[])[];
-  /** How many seats (in seat order) have their result revealed: those dice are placed in their slots. */
+  /** How many seats have their result revealed, in the order given to `onSettled`: those dice are placed in their slots. */
   revealed: number;
-  /** Called once when every die has come to rest after the throw. */
-  onSettled: () => void;
+  /**
+   * Called once when every die has come to rest after the throw, with the order to reveal the seats in: each die is only
+   * put down at its home once no die still lying on the table is in the way.
+   */
+  onSettled: (order: number[]) => void;
   /** Called once the tray has drawn a frame at its real size, so the throw can be seen once it starts. */
   onReady: () => void;
   /** Called if no WebGL context could be made for the tray (e.g. too many are in use); it then draws nothing. */
@@ -69,7 +73,8 @@ function restingOn(face: Face, up: Vector3) {
   return new Quaternion().setFromRotationMatrix(matrix);
 }
 
-type Seat = { center: Vector3; up: Vector3 };
+/** A seat's die slot (it slides while its result is revealed), where the slot ends up and which way its player reads. */
+type Seat = { center: Vector3; up: Vector3; home: Vector3 };
 
 /**
  * Every seat's d20, thrown at once across the whole board: the dice fly in from their players' edges, bounce off the
@@ -86,7 +91,7 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
   const dim = useRef<(dimmed: readonly boolean[]) => void>(null);
   const rollKey = rolls.join(" ");
   const colorKey = colors.map((seat) => seat.join(" ")).join("|");
-  // Read by the animation loop, which outlives renders.
+  // Read by the animation loop, which outlives renders; indexed by reveal step, not seat.
   const revealedAt = useRef<number[]>([]);
   const settled = useRef(onSettled);
   const ready = useRef(onReady);
@@ -170,17 +175,20 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
         const localY = (ex[0] * dy - ex[1] * dx) / det;
         return new Vector3(localX / unit - halfW, halfH - localY / unit, 0);
       };
+      // Seen in perspective, a die's center (above the table) must sit a little closer to the middle.
+      const lifted = (point: Vector3) => point.multiplyScalar((depth - INRADIUS) / depth).setZ(INRADIUS);
       return results.map((_, seat) => {
         const slot = board.querySelector<HTMLElement>(`[data-die-seat="${seat}"]`);
         const top = slot?.firstElementChild;
+        const homeMarker = board.querySelector<HTMLElement>(`[data-die-home="${seat}"]`);
         if (!slot || !top) return null;
         const box = slot.getBoundingClientRect();
         const center = toWorld(box.left + box.width / 2, box.top + box.height / 2);
         const topBox = top.getBoundingClientRect();
         const up = toWorld(topBox.left, topBox.top).sub(center).normalize();
-        // Seen in perspective, a die's center (above the table) must sit a little closer to the middle.
-        center.multiplyScalar((depth - INRADIUS) / depth).setZ(INRADIUS);
-        return { center, up };
+        const homeBox = homeMarker?.getBoundingClientRect();
+        const home = homeBox ? lifted(toWorld(homeBox.left, homeBox.top)) : center.clone();
+        return { center: lifted(center), up, home };
       });
     };
     measure();
@@ -274,6 +282,8 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
     let last = 0;
     let throwEnd = 0;
     let swaps: Quaternion[] = [];
+    let order: number[] = [];
+    let shoves: Shove[] = [];
     const prepareThrow = () => {
       measure();
       const from = seats();
@@ -283,6 +293,13 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       throws = simulate(from, halfW, halfH);
       last = throws.frames - 1;
       throwEnd = throws.frames * STEP * 1000;
+      ({ order, shoves } = planPlacement(
+        dice.map((_, seat) => throws.pose(seat, last).position),
+        from.map((seat) => seat?.home ?? null),
+        2 * CIRCUMRADIUS,
+        halfW,
+        halfH,
+      ));
       swaps = dice.map((die, seat) => {
         // Whichever face ends up on top shows the result.
         const body = throws.pose(seat, last).quaternion;
@@ -308,15 +325,22 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       if (elapsed < 0) return;
       if (!reported && elapsed >= throwEnd) {
         reported = true;
-        settled.current();
+        settled.current(order);
       }
       const slots = seats();
       let placed = 0;
       dice.forEach((die, seat) => {
         const slot = slots[seat];
-        const pickedUp = revealedAt.current[seat];
+        const pickedUp = revealedAt.current[order.indexOf(seat)];
         const frame = Math.min(last, Math.floor(elapsed / 1000 / STEP));
         const from = throws.pose(seat, frame);
+        // Slid aside (flat, without turning) whenever another die is put down where it lies.
+        for (const shove of shoves) {
+          const shovedAt = revealedAt.current[shove.step];
+          if (shove.seat !== seat || shovedAt === undefined) continue;
+          const eased = easeInOut(Math.min(1, (now - shovedAt) / PLACE_MS));
+          from.position.set(from.position.x + (shove.to.x - from.position.x) * eased, from.position.y + (shove.to.y - from.position.y) * eased, from.position.z);
+        }
         if (pickedUp === undefined || !slot) {
           place(die, from.position, quaternion.copy(from.quaternion).multiply(swaps[seat]));
           return;

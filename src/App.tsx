@@ -147,6 +147,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [throwCount, setThrowCount] = useState(0)
   const [diceTray, setDiceTray] = useState(hasWebGL)
   const [diceSettled, setDiceSettled] = useState(false)
+  // The order the thrown dice are placed (and their seats revealed) in; seat order without the tray.
+  const [revealOrder, setRevealOrder] = useState<number[] | null>(null)
   const [loaded3D, setLoaded3D] = useState(false)
   // The throw (by throwCount) whose tray has drawn its first frame, or whose grace period for the rest has passed.
   const [trayReady, setTrayReady] = useState<number | null>(null)
@@ -293,6 +295,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       setTurnControl(null)
       setRevealed(0)
       setDiceSettled(false)
+      setRevealOrder(null)
       setReadyCards(new Set())
     }
     return <GameSummary game={game} onRematch={() => {
@@ -307,6 +310,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       setTurnControl(null)
       setRevealed(0)
       setDiceSettled(false)
+      setRevealOrder(null)
       setReadyCards(new Set())
       const history = loadNameHistory()
       setNameHistory(history)
@@ -334,6 +338,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const setCommandZone = (zone: Commander[]) => setCommanders((current) => current.map((cards, seat) => (seat === commanderSeat ? zone : cards)))
   const activePlayer = game.activePlayer === null ? null : game.players[game.activePlayer]
   const shownRolls = reduceMotion ? game.players.length : revealed
+  const isRevealed = (seat: number) => (revealOrder ? revealOrder.indexOf(seat) : seat) < shownRolls
   const rollDone = game.phase === 'roll' && game.rolls !== null && shownRolls >= game.rolls.length
   const selectedBracket = brackets.find((option) => option.level === bracket)
 
@@ -404,10 +409,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
             {relevantCommander && <span className="player-commander">{relevantCommander.name}</span>}
           </span>
           {game.phase === 'roll' && game.rolls ? (
-            <div className={`roll-reveal center-${centerSide(player.id)}${player.id < shownRolls ? ' revealed' : ''}`} style={nudges[player.id]}>
+            <div className={`roll-reveal center-${centerSide(player.id)}${isRevealed(player.id) ? ' revealed' : ''}`} style={nudges[player.id]}>
+              {/* Where the die ends up once revealed (the tray plans around it while the slot still slides). */}
+              {diceTray && <span className="roll-die-home" data-die-home={player.id} aria-hidden="true" />}
               <div className="roll-value">
                 <span className="life-total" aria-label={`${player.name} roll`}>
-                  {player.id < shownRolls ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
+                  {isRevealed(player.id) ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
                 </span>
                 {diceTray && (
                   // Where this seat's die is placed (the dice are drawn by the tray); the marker is its player's "up".
@@ -502,7 +509,10 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                   return [tile, ...identityColors(player.commanders).map((color) => color.hex).filter((hex) => colorDistance(hex, tile) > 90)]
                 })}
                 revealed={shownRolls}
-                onSettled={() => setDiceSettled(true)}
+                onSettled={(order) => {
+                  setRevealOrder(order)
+                  setDiceSettled(true)
+                }}
                 onReady={() => setTrayReady(throwCount)}
                 onFail={() => setDiceTray(false)}
                 go={throwing}
@@ -580,6 +590,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               onClick={() => {
                 setRevealed(0)
                 setDiceSettled(false)
+                setRevealOrder(null)
                 setThrowCount((count) => count + 1)
                 dispatch({ type: 'reroll', rolls: rollD20s(game.players.length) })
               }}

@@ -250,7 +250,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .bracket-info ul { display: flex; flex-wrap: wrap; gap: .3rem; list-style: none; margin: .45rem 0 0; padding: 0; }
 .bracket-info li { padding: .15rem .5rem; border: 1px solid var(--line); border-radius: 999px; font-size: .7rem; color: var(--white); white-space: nowrap; }
 /* Commander step: search and lists on the left, the chosen card (front face) on the right. */
-.commander-picker { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); gap: 1rem; margin-bottom: .9rem; }
+.commander-picker { flex: 1; min-height: 0; container-type: size; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); gap: 1rem; margin-bottom: .9rem; }
 .commander-search { display: flex; flex-direction: column; gap: .4rem; min-height: 0; }
 .commander-search input { width: 100%; min-height: 2.5rem; padding: .5rem .75rem; border: 1px solid var(--line); border-left: 6px solid var(--seat); border-radius: 6px; background: var(--surface); color: var(--white); font-size: 1rem; }
 .commander-search input::placeholder { color: var(--gray); opacity: .6; }
@@ -269,7 +269,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-option[aria-pressed="true"] { border-color: var(--yellow); }
 .commander-status { margin: 0; color: var(--gray); font-size: .8rem; line-height: 1.5; }
 .commander-preview { display: flex; flex-direction: column; align-items: center; gap: .35rem; }
-.commander-card { display: block; width: 6.3rem; aspect-ratio: 63 / 88; border-radius: .35rem; object-fit: cover; }
+/* Shrinks on short (landscape phone) screens so Versions/Remove stay inside the picker instead of under the tile colors. */
+.commander-card { display: block; width: min(6.3rem, (100cqh - 1.5rem) * 63 / 88); aspect-ratio: 63 / 88; border-radius: .35rem; object-fit: cover; }
 .commander-card.empty { display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); color: var(--gray); font-size: .7rem; }
 .commander-actions { display: flex; gap: .75rem; }
 .text-button { padding: .15rem 0; border: 0; background: none; color: var(--yellow); font-size: .62rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
@@ -307,6 +308,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .roll-reveal.center-left .commander-3d { right: auto; left: var(--card-side); animation-name: card-slide-in-left; }
 .roll-reveal.revealed .roll-value { left: calc(var(--die-space) / 2); }
 .roll-reveal.revealed.center-left .roll-value { left: calc(100% - var(--die-space) / 2); }
+/* A revealed die's center, measured by the dice tray before the die slides there. */
+.roll-die-home { position: absolute; top: 50%; left: calc(var(--die-space) / 2); width: 0; height: 0; }
+.roll-reveal.center-left .roll-die-home { left: calc(100% - var(--die-space) / 2); }
 .commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; }
 .commander-3d canvas { display: block; position: absolute; inset: 0; }
 /* Held off screen until the table is drawn and the dice are thrown. */
