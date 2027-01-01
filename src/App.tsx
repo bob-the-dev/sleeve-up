@@ -422,7 +422,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     <span className="roll-die-up" />
                   </div>
                 )}
-                {isWinner && <span className="roll-label">Goes first</span>}
+                {isWinner && !diceTray && <span className="roll-label">Goes first</span>}
               </div>
               <Suspense fallback={<div className="commander-3d" />}>
                 {player.commanders[1] && (
@@ -493,9 +493,9 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
           {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
         </header>
-        <section className={`board${slabs ? ' has-slabs' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}`} aria-label="Life totals">
+        <section className={`board${slabs ? ' has-slabs' : ''}${game.phase === 'roll' ? ' tiles-away' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}`} aria-label="Life totals">
           <Suspense fallback={null}>
-            <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} onActive={setSlabs} />
+            <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={setSlabs} />
           </Suspense>
           {game.players.map(renderPlayer)}
           {game.phase === 'roll' && game.rolls && diceTray && (
@@ -520,6 +520,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 dimmed={game.players.map((player) => rollDone && player.id !== game.activePlayer)}
               />
             </Suspense>
+          )}
+          {rollDone && diceTray && activePlayer && (
+            // Laid over the winning die: it sits in the winner's area like the die's slot, above the dice canvas.
+            <div className={`roll-callout seat-${activePlayer.id + 1} center-${centerSide(activePlayer.id)}`} aria-hidden="true">
+              <span className="roll-callout-label">Goes first</span>
+            </div>
           )}
           {damageSource && (
             <button

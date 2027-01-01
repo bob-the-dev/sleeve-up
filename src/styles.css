@@ -296,10 +296,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   --slot-w: calc(var(--card-w) * 1.06);
   --slot-h: calc(var(--card-h) * 1.04);
   --card-inset: calc(5vmin - .25rem - 2px);
-  --die-w: min(151px, (100cqh - var(--board-gap)) / 2 * .84);
-  --die-space: calc(var(--die-w) + 1.5rem);
   position: relative; height: 100%; width: 100%;
 }
+.roll-reveal, .roll-callout { --die-w: min(151px, (100cqh - var(--board-gap)) / 2 * .84); --die-space: calc(var(--die-w) + 1.5rem); }
 .roll-value { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: left .55s cubic-bezier(.2, .8, .2, 1), transform .55s cubic-bezier(.2, .8, .2, 1); }
 .commander-3d { --card-side: calc(var(--card-inset) - (var(--slot-w) - var(--card-w)) / 2 + var(--nudge-x, 0px)); position: absolute; top: calc(var(--card-inset) - (var(--slot-h) - var(--card-h)) / 2 + var(--nudge-y, 0px)); right: var(--card-side); animation: card-slide-in 1.4s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes card-slide-in { from { translate: 100vmax 0; } }
@@ -335,8 +334,25 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* The die shows the number; keep it for assistive technology only. */
 .roll-value:has(.roll-die) > .life-total { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .roll-label { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
+/* "Goes first", laid over the top of the winning die once it is put down. The callout covers the winner's area like
+   its card (same grid cell, width and rotation) so the label lines up with the die's slot, above the dice canvas. */
+.roll-callout { position: relative; z-index: 3; width: min(100%, calc(100cqh - var(--board-gap))); height: 100%; pointer-events: none; --pad: calc(.25rem + 2px); }
+.roll-callout.seat-1 { grid-area: 1 / 1; justify-self: end; transform: rotate(180deg); }
+.roll-callout.seat-2 { grid-area: 1 / 2; justify-self: start; transform: rotate(180deg); }
+.roll-callout.seat-3 { grid-area: 2 / 2; justify-self: start; }
+.roll-callout.seat-4 { grid-area: 2 / 1; justify-self: end; }
+.roll-callout-label { position: absolute; top: calc(50% - var(--die-w) * .42); left: calc(var(--pad) + var(--die-space) / 2); transform: translate(-50%, -50%); padding: .3rem .75rem; border-radius: 999px; background: var(--yellow); color: var(--black); font-size: .8rem; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap; box-shadow: 0 6px 18px rgb(17 19 20 / .55); animation: callout-in .45s cubic-bezier(.2, .8, .2, 1) .5s both; }
+.roll-callout.center-left .roll-callout-label { left: calc(100% - var(--pad) - var(--die-space) / 2); }
+@keyframes callout-in { from { opacity: 0; transform: translate(-50%, -160%) scale(1.25); } }
+/* While rolling for the first player the areas make way (the 3D slabs slide off the board, the flat areas fade out),
+   leaving the cards and dice on the bare table; names show again once the game starts. */
+.board.tiles-away > .player-card { background-color: transparent; box-shadow: none; border-color: transparent; }
+.board.tiles-away > .player-card::before { opacity: 0; }
+.board.tiles-away .player-label { opacity: 0; transition-delay: 0s; }
+/* Names fade back in once the slabs have slid back under them (AWAY_MS in LifeSlabs3D.tsx). */
+.player-label { transition: opacity .4s .6s; }
 /* Losing seats dim their area, number and name, but never their commander card. */
-.player-card { transition: width .45s cubic-bezier(.2, .8, .2, 1), box-shadow .3s; }
+.player-card { transition: width .45s cubic-bezier(.2, .8, .2, 1), box-shadow .3s, background-color .5s, border-color .5s; }
 .player-card.roll-loser { box-shadow: inset 0 0 0 100rem rgb(17 19 20 / .6); border-color: rgb(17 19 20 / .6); }
 /* Let the oversized commander cards float over the gaps, header and neighbouring areas during the roll. */
 .player-card:has(.roll-reveal) { overflow: visible; }
@@ -492,7 +508,7 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
 
 @media (prefers-reduced-motion: reduce) {
   .player-card { transition: none; }
-  .pass-zone, .roll-start, .roll-again, .damage-close { animation: none; }
+  .pass-zone, .roll-start, .roll-again, .damage-close, .roll-callout-label { animation: none; }
   .roll-value { transition: none; }
   .commander-3d { animation: none; }
   .commander-zoom-backdrop, .commander-swap, .commander-flip { animation: none; }

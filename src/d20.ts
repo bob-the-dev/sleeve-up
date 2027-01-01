@@ -154,13 +154,33 @@ function engravingTexture() {
   return texture;
 }
 
-/** A wide, soft blur of the numbers: the halo around a glowing number. */
+/**
+ * The halo around a glowing number, in alpha: a wide, soft blur of the numbers, faded out well inside each face so it
+ * never runs into the face's edges (where it would be cut off sharply).
+ */
 function haloTexture() {
   const canvas = atlasCanvas();
   const context = canvas.getContext("2d")!;
-  context.filter = `blur(${0.03 * CELL}px)`;
+  context.filter = `blur(${0.05 * CELL}px)`;
   context.fillStyle = "#ffffff";
   drawNumbers(context);
+  drawNumbers(context);
+  const mask = atlasCanvas();
+  const masking = mask.getContext("2d")!;
+  for (let value = 1; value <= 20; value++) {
+    const x = ((value - 1) % COLUMNS + 0.5) * CELL;
+    const y = (Math.floor((value - 1) / COLUMNS) + 0.64) * CELL_H;
+    // The face's inscribed circle (its centroid to an edge) is a third of the cell's height.
+    const gradient = masking.createRadialGradient(x, y, 0, x, y, CELL_H / 3);
+    gradient.addColorStop(0, "rgba(255, 255, 255, 1)");
+    gradient.addColorStop(0.5, "rgba(255, 255, 255, .75)");
+    gradient.addColorStop(1, "rgba(255, 255, 255, 0)");
+    masking.fillStyle = gradient;
+    masking.fillRect(x - CELL / 2, y - CELL_H, CELL, 2 * CELL_H);
+  }
+  context.filter = "none";
+  context.globalCompositeOperation = "destination-in";
+  context.drawImage(mask, 0, 0);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = NoColorSpace;
   return texture;
@@ -267,9 +287,8 @@ diffuseColor.rgb *= mix(dieColor, vec3(0.015), dieEngraved);`,
 // Each value has its own atlas cell: only the rolled number's cell glows.
 float dieCellValue = floor((1.0 - vMapUv.y) * ${ROWS}.0) * ${COLUMNS}.0 + floor(vMapUv.x * ${COLUMNS}.0) + 1.0;
 if (dieGlow > 0.0 && abs(dieCellValue - dieGlowValue) < 0.5) {
-  float dieHaloLight = texture2D(dieHalo, vMapUv).r;
-  // Squared, so the halo hugs the grooves and fades out softly instead of lighting a patch.
-  float dieLit = dieEngraved * 2.4 + dieHaloLight * dieHaloLight * 0.3;
+  float dieHaloLight = texture2D(dieHalo, vMapUv).a;
+  float dieLit = dieEngraved * 2.2 + dieHaloLight * 0.85;
   totalEmissiveRadiance += dieGlowColor * dieGlow * dieLit;
 }`,
       );

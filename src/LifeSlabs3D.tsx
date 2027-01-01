@@ -27,6 +27,8 @@ type Props = {
   /** Changes when the pod's colors change, so the slabs repaint. */
   colors: string
   still: boolean
+  /** The slabs slide off the board's top and bottom edges (while rolling for the first player), and back when false. */
+  away: boolean
   /** Called with true once the slabs are drawn, so the flat CSS areas can step aside. */
   onActive: (active: boolean) => void
 }
@@ -63,6 +65,8 @@ const SHIMMER_HALF = 0.3
 const SHIMMER_SLANT = 0.125
 /** The texture is stretched this much across the slab, for a band wider than fits in the texture itself. */
 const SHIMMER_STRETCH = 1.4
+/** How long the slabs take to slide off the board or back (ms). */
+const AWAY_MS = 700
 const STIFFNESS = 260
 const DAMPING = 11
 
@@ -193,7 +197,9 @@ type Slab = {
  * The four life areas as bevelled, lit slabs in one WebGL canvas behind the board. Each slab follows its
  * area's layout box (including the width animation when the turn passes) at a fixed size, and gets a small tilt-and-shake nudge when its life changes (without changing size).
  */
-export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2)
+
+export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const kick = useRef<(seat: number, amount: number) => void>(() => {})
   const repaint = useRef<() => void>(() => {})
@@ -202,8 +208,10 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
   // Bumped to rebuild the renderer when the browser drops our WebGL context and doesn't give it back.
   const [generation, setGeneration] = useState(0)
   const rebuilds = useRef(0)
+  const awayRef = useRef(away)
   useEffect(() => {
     activeCallback.current = onActive
+    awayRef.current = away
   })
 
   useEffect(() => {
@@ -383,10 +391,17 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
     resize()
 
     let last = performance.now()
+    // How far the slabs have slid off the board (0–1); they start where they belong.
+    let gone = awayRef.current ? 1 : 0
     renderer.setAnimationLoop((now) => {
       const dt = Math.min(0.033, (now - last) / 1000)
       last = now
       if (width === 0 || height === 0) return
+      const goneTarget = awayRef.current ? 1 : 0
+      if (gone !== goneTarget) {
+        gone = still ? goneTarget : Math.max(0, Math.min(1, gone + Math.sign(goneTarget - gone) * (dt * 1000) / AWAY_MS))
+        dirty = true
+      }
       cards().forEach((card, seat) => {
         const slab = slabFor(seat)
         const w = card.offsetWidth
@@ -399,7 +414,9 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
           dirty = true
         }
         const x = card.offsetLeft + w / 2 - width / 2
-        const y = -(card.offsetTop + h / 2 - height / 2)
+        // The top row slides up and the bottom row down, fully past the canvas's bleed.
+        const slide = easeInOut(gone) * (height / 2 + h / 2 + BLEED + DEPTH) * (seat < 2 ? 1 : -1)
+        const y = -(card.offsetTop + h / 2 - height / 2) + slide
         if (slab.mesh.position.x !== x || slab.mesh.position.y !== y) {
           slab.mesh.position.x = x
           slab.mesh.position.y = y
