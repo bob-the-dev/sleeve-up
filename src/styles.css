@@ -276,6 +276,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .text-button:hover { color: var(--cream); }
 .secondary-button { width: 100%; min-height: 3.5rem; border: 1px solid rgb(255 255 255 / .35); border-radius: 3px; background: transparent; color: var(--white, #fff); font-weight: 700; font-size: .82rem; padding: 1rem 1.25rem; display: flex; justify-content: space-between; align-items: center; }
 .summary-actions { display: grid; gap: .5rem; }
+.pod-button { text-align: left; gap: 1rem; }
+.pod-button-text { display: grid; gap: .2rem; min-width: 0; }
+.pod-button-names { font-weight: 400; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setup-modal .primary-button { min-height: 3rem; padding: .75rem 1.1rem; margin-top: auto; flex-shrink: 0; }
 
 /* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time. */
@@ -302,6 +305,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; }
 .commander-3d canvas { display: block; position: absolute; inset: 0; }
 /* A partner or background fans out behind the first card. */
+/* Held off screen until the table is drawn and the dice are thrown. */
+.board:not(.throwing) .commander-3d { animation-play-state: paused; }
 .commander-3d.second { z-index: 0; transform: translateX(-12%) rotate(-4deg); animation-delay: .1s; }
 .commander-3d img, .commander-3d-back { position: absolute; inset: 5% auto 5% 50%; height: 90%; aspect-ratio: 63 / 88; transform: translateX(-50%); border-radius: 5.3% / 3.8%; object-fit: cover; }
 .commander-3d-back { background: var(--app-bg); border: .15rem solid var(--yellow); }

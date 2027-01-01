@@ -12,7 +12,7 @@ import {
   type DamageEvent, type DamageKind, type Elimination, type GameAction, type GameEvent, type GameState, type LifeEvent, type ScoopEvent,
 } from './game'
 import { clickedControlLabel, copyDebugLog, downloadDebugLog, installDebugConsole, logDebugEvent } from './debugLog'
-import { loadSavedGame, saveGame } from './savedGame'
+import { lastPodSeat, loadLastPod, loadSavedGame, saveGame, saveLastPod } from './savedGame'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
 import { colorDistance, identityColors } from './colorSuggestions'
 import { hasWebGL } from './webgl'
@@ -26,6 +26,8 @@ import type { DemoFrame } from './demos'
 const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
 const LifeSlabs3D = lazy(() => import('./LifeSlabs3D'))
 const DiceTray3D = lazy(() => import('./DiceTray3D'))
+/** Fetches the 3D code ahead of the roll, so nothing is still downloading when the dice are thrown. */
+const load3D = () => Promise.all([import('./CommanderCard3D'), import('./LifeSlabs3D'), import('./DiceTray3D')])
 
 /**
  * Each damage tracker is 40% of the row, so two fit fully; the rest are reached with the chevrons only (no scrolling).
@@ -79,6 +81,12 @@ const DICE_REVEAL_PAUSE = 300
 const DICE_REVEAL_INTERVAL = 450
 /** If the dice never report that they settled (e.g. a lost WebGL context), reveal anyway after this long (ms). */
 const DICE_TIMEOUT = 5000
+/** Without a drawn tray by then, the roll falls back to the plain numbers (ms). */
+const TRAY_TIMEOUT = 4000
+/** The dice are thrown this long after the tray is drawn, even if a card or the slabs aren't yet (ms). */
+const TABLE_GRACE = 2500
+/** The roll button waits this long at most for the 3D code (ms). */
+const LOAD_TIMEOUT = 10000
 const TOAST_DURATION = 2500
 /** In game, each commander card peeks in from the screen corner nearest its seat, tilted by this many degrees. */
 const PEEK_TILT = 8
@@ -111,6 +119,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [choosingPalette, setChoosingPalette] = useState(() => game.phase === 'players')
   const [names, setNames] = useState(() => defaultNames(nameHistory, game.players.length))
   const [commanderHistory, setCommanderHistory] = useState(() => demoFrame ? [] : loadCommanderHistory())
+  const [lastPod, setLastPod] = useState(() => demoFrame ? null : loadLastPod())
   const [commanders, setCommanders] = useState<Commander[][]>(() => game.players.map(() => []))
   // The seat currently picking a commander; one sub-step per player, plus one for a partner or background when it fits.
   const [commanderSeat, setCommanderSeat] = useState(0)
@@ -130,8 +139,14 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [revealed, setRevealed] = useState(0)
   // Bumped on every reroll, so each die is thrown again even when its result is the same.
   const [throwCount, setThrowCount] = useState(0)
-  const [diceTray] = useState(hasWebGL)
+  const [diceTray, setDiceTray] = useState(hasWebGL)
   const [diceSettled, setDiceSettled] = useState(false)
+  const [loaded3D, setLoaded3D] = useState(false)
+  // The throw (by throwCount) whose tray has drawn its first frame, or whose grace period for the rest has passed.
+  const [trayReady, setTrayReady] = useState<number | null>(null)
+  const [graceOver, setGraceOver] = useState<number | null>(null)
+  // Roll cards drawn face up, by seat and slot ("0:0").
+  const [readyCards, setReadyCards] = useState<ReadonlySet<string>>(() => new Set())
   const [scramble, setScramble] = useState<number[]>([])
   // The seat whose menu opened the commander change dialog, while it is open.
   const [changingSeat, setChangingSeat] = useState<number | null>(null)
@@ -169,11 +184,47 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     return () => controller.abort()
   }, [incompleteCommander])
 
+  useEffect(() => {
+    if (demoFrame) return
+    let done = false
+    const finish = () => {
+      if (!done) setLoaded3D(true)
+      done = true
+    }
+    const timeout = setTimeout(finish, LOAD_TIMEOUT)
+    load3D().then(finish, () => {
+      // Offline or a failed download: roll with plain numbers instead.
+      setDiceTray(false)
+      finish()
+    })
+    return () => {
+      done = true
+      clearTimeout(timeout)
+    }
+  }, [demoFrame])
+
+  // The dice are only thrown once the table is drawn: the tray, every roll card face up and the life slabs.
+  const rollCards = game.phase === 'roll' ? game.players.flatMap((player) => (player.commanders.length > 1 ? [0, 1] : [0]).map((slot) => `${player.id}:${slot}`)) : []
+  const tableDrawn = slabs && rollCards.every((card) => readyCards.has(card))
+  const trayDrawn = trayReady === throwCount
+  const throwing = diceTray && trayDrawn && (tableDrawn || graceOver === throwCount)
+  const rolling = game.phase === 'roll' && game.rolls !== null
+  useEffect(() => {
+    if (!rolling || !diceTray || reduceMotion) return
+    if (!trayDrawn) {
+      const timeout = setTimeout(() => setDiceTray(false), TRAY_TIMEOUT)
+      return () => clearTimeout(timeout)
+    }
+    const timeout = setTimeout(() => setGraceOver(throwCount), TABLE_GRACE)
+    return () => clearTimeout(timeout)
+  }, [rolling, diceTray, reduceMotion, trayDrawn, throwCount])
+
   // Scramble every unrevealed d20, then reveal the results one seat at a time.
   // Thrown 3D dice are revealed only once they have all come to rest.
   useEffect(() => {
     if (!game.rolls || reduceMotion || game.phase !== 'roll') return
     if (diceTray && !diceSettled) {
+      if (!throwing) return
       const timeout = setTimeout(() => setDiceSettled(true), DICE_TIMEOUT)
       return () => clearTimeout(timeout)
     }
@@ -188,10 +239,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       clearInterval(scrambler)
       reveals.forEach(clearTimeout)
     }
-  }, [game.rolls, game.phase, game.players.length, reduceMotion, diceTray, diceSettled])
+  }, [game.rolls, game.phase, game.players.length, reduceMotion, diceTray, diceSettled, throwing])
 
   useEffect(() => {
-    if (!demoFrame) saveGame(game)
+    if (demoFrame) return
+    saveGame(game)
+    saveLastPod(game)
   }, [game, demoFrame])
 
   // Record every press on a control, before and during the game, for debugging.
@@ -212,6 +265,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     return () => clearTimeout(timer)
   }, [toast])
 
+  const markCardReady = (card: string) => setReadyCards((ready) => (ready.has(card) ? ready : new Set(ready).add(card)))
   const showToast = (text: string) => setToast((current) => ({ id: (current?.id ?? 0) + 1, text }))
   const openCommander = (seat: number, origin: HTMLElement) => {
     // iOS only delivers device tilt after permission, which must be requested from this tap.
@@ -231,6 +285,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       setTurnControl(null)
       setRevealed(0)
       setDiceSettled(false)
+      setReadyCards(new Set())
     }
     return <GameSummary game={game} onRematch={() => {
       resetRoll()
@@ -243,10 +298,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       setTurnControl(null)
       setRevealed(0)
       setDiceSettled(false)
+      setReadyCards(new Set())
       const history = loadNameHistory()
       setNameHistory(history)
       setNames(defaultNames(history, game.players.length))
       setCommanderHistory(loadCommanderHistory())
+      setLastPod(loadLastPod())
       setCommanders(game.players.map(() => []))
       setCommanderSeat(0)
       setCommanderSlot(0)
@@ -359,9 +416,10 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     commander={player.commanders[1]}
                     className="commander-3d second"
                     still={reduceMotion}
+                    onReady={() => markCardReady(`${player.id}:1`)}
                   />
                 )}
-                <CommanderCard3D key={player.commanders[0]?.id} playerName={player.name} commander={player.commanders[0] ?? null} still={reduceMotion} />
+                <CommanderCard3D key={player.commanders[0]?.id} playerName={player.name} commander={player.commanders[0] ?? null} still={reduceMotion} onReady={() => markCardReady(`${player.id}:0`)} />
               </Suspense>
             </div>
           ) : damage && !damage.out[player.id] ? (
@@ -419,7 +477,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
           {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
         </header>
-        <section className={slabs ? 'board has-slabs' : 'board'} aria-label="Life totals">
+        <section className={`board${slabs ? ' has-slabs' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}`} aria-label="Life totals">
           <Suspense fallback={null}>
             <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} onActive={setSlabs} />
           </Suspense>
@@ -436,6 +494,9 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 })}
                 revealed={shownRolls}
                 onSettled={() => setDiceSettled(true)}
+                onReady={() => setTrayReady(throwCount)}
+                onFail={() => setDiceTray(false)}
+                go={throwing}
                 still={reduceMotion}
                 dimmed={game.players.map((player) => rollDone && player.id !== game.activePlayer)}
               />
@@ -635,7 +696,27 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     </label>
                   ))}
                 </fieldset>
-                <button className="primary-button" type="submit">Continue <span aria-hidden="true">→</span></button>
+                <div className="summary-actions">
+                  <button className="primary-button" type="submit">Continue <span aria-hidden="true">→</span></button>
+                  {lastPod && (
+                    <button className="secondary-button pod-button" type="button" onClick={() => {
+                      const podNames = lastPod.players.map((player) => player.name)
+                      saveNameHistory(podNames)
+                      setNames(podNames)
+                      setCommanders(lastPod.players.map((player) => player.commanders))
+                      setBracket(lastPod.bracket)
+                      setDamageTracking(lastPod.damageTracking)
+                      setChoosingPalette(false)
+                      dispatch({ type: 'load-pod', pod: lastPod })
+                    }}>
+                      <span className="pod-button-text">
+                        Play with previous pod
+                        <span className="pod-button-names">{lastPod.players.map((player) => player.name).join(' · ')}</span>
+                      </span>
+                      <span aria-hidden="true">↻</span>
+                    </button>
+                  )}
+                </div>
               </form>
             ) : game.phase === 'players' ? (
               <form onSubmit={(event) => {
@@ -643,7 +724,13 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 if (nameProblem) return
                 saveNameHistory(names)
                 setCommanderSeat(0)
+                // Players from the last game start with the commanders and tile color they played.
+                const returning = names.map((name) => lastPodSeat(lastPod, name))
+                setCommanders(returning.map((seat) => seat?.commanders ?? []))
                 dispatch({ type: 'set-names', names })
+                returning.forEach((seat, player) => {
+                  if (seat?.color) dispatch({ type: 'set-player-color', player, color: seat.color })
+                })
               }}>
                 <h1 id="setup-title">Who&apos;s playing?</h1>
                 <div className="name-fields">
@@ -787,11 +874,11 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     <span>{damageTracking ? 'Record commander, combat and non-combat damage and poison per player.' : 'Only + and − on life totals.'}</span>
                   </span>
                 </label>
-                <button className="primary-button" type="button" autoFocus onClick={() => {
+                <button className="primary-button" type="button" autoFocus disabled={!loaded3D} onClick={() => {
                   dispatch({ type: 'confirm-rule-zero', damageTracking })
                   dispatch({ type: 'roll', rolls: rollD20s(game.players.length) })
                 }}>
-                  Roll for first player <span aria-hidden="true">→</span>
+                  {loaded3D ? <>Roll for first player <span aria-hidden="true">→</span></> : 'Setting the table…'}
                 </button>
               </>
             )}

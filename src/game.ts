@@ -115,9 +115,19 @@ export type GameState = {
   rolls: number[] | null
 }
 
+/** The pod of the last game played: who sat where, with which commanders and tile colors, and its pre-game choices. */
+export type Pod = {
+  palette: number
+  bracket: number | null
+  damageTracking: boolean
+  players: Pick<Player, 'name' | 'commanders' | 'color'>[]
+}
+
 export type GameAction =
   | { type: 'set-palette'; palette: number }
   | { type: 'set-names'; names: string[] }
+  /** Skips names and commanders: the previous pod sits down again, straight to the bracket discussion. */
+  | { type: 'load-pod'; pod: Pod }
   | { type: 'set-commanders'; commanders: Commander[][] }
   | { type: 'swap-commanders'; player: number }
   /** Replaces one player's command zone during the game, e.g. after switching decks. */
@@ -173,6 +183,17 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         ...state,
         phase: 'commanders',
         players: state.players.map((player) => ({ ...player, name: cleanName(action.names[player.id]) })),
+      }
+    }
+    case 'load-pod': {
+      const { pod } = action
+      const names = pod.players.map((player) => player.name)
+      if (state.phase !== 'players' || !isPalette(pod.palette) || pod.players.length !== state.players.length || namesError(names, names.length) || pod.players.some((player) => player.commanders.length > 2)) return state
+      return {
+        ...state,
+        phase: 'bracket',
+        palette: pod.palette,
+        players: state.players.map((player) => ({ ...player, name: cleanName(names[player.id]), commanders: pod.players[player.id].commanders, color: pod.players[player.id].color })),
       }
     }
     case 'set-commanders':

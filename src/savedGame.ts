@@ -1,8 +1,9 @@
 import { logDebugEvent } from './debugLog'
-import { DAMAGE_KINDS, newGame, type GameState } from './game'
+import { DAMAGE_KINDS, nameKey, namesError, newGame, type GameState, type Pod } from './game'
 import { isHexColor, isPalette } from './palettes'
 
 const STORAGE_KEY = 'sleeve-up:game'
+const POD_KEY = 'sleeve-up:pod'
 /**
  * Bump whenever `GameState` (or anything in it) changes shape or meaning, so games saved by an older version of the
  * app are discarded instead of resumed with data the current game can't handle.
@@ -134,4 +135,46 @@ export function saveGame(game: GameState) {
   } catch {
     // Storage can be full or unavailable (private mode); the game simply won't resume.
   }
+}
+
+const isPod = (value: unknown): value is Pod =>
+  isShape({
+    palette: isPalette,
+    bracket: isNullable((bracket) => Number.isInteger(bracket) && (bracket as number) >= 1 && (bracket as number) <= 5),
+    damageTracking: (tracking) => typeof tracking === 'boolean',
+    players: isArrayOf(
+      (player) => isShape({ name: isString, commanders: isArrayOf(isCommander), color: isNullable(isHexColor) })(player) && (player as Pod['players'][number]).commanders.length <= 2,
+      newGame().players.length,
+    ),
+  })(value) && namesError((value as Pod).players.map((player) => player.name), (value as Pod).players.length) === null
+
+/** The pod of the last game played, if any was stored and is still understood. */
+export function loadLastPod(): Pod | null {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(POD_KEY) ?? 'null')
+    return isPod(stored) ? stored : null
+  } catch {
+    return null
+  }
+}
+
+/** Remembers a game's pod once it is being played, including commanders and colors changed during the game. */
+export function saveLastPod(game: GameState) {
+  if (game.phase !== 'game') return
+  const pod: Pod = {
+    palette: game.palette,
+    bracket: game.bracket,
+    damageTracking: game.damageTracking,
+    players: game.players.map(({ name, commanders, color }) => ({ name, commanders, color })),
+  }
+  try {
+    localStorage.setItem(POD_KEY, JSON.stringify(pod))
+  } catch {
+    // Storage unavailable; the pod simply isn't remembered.
+  }
+}
+
+/** The command zone and tile color a player used in the last game, matched by name (case-insensitive). */
+export function lastPodSeat(pod: Pod | null, name: string): Pod['players'][number] | null {
+  return pod?.players.find((player) => nameKey(player.name) === nameKey(name)) ?? null
 }

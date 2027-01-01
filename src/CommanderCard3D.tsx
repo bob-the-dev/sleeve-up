@@ -260,7 +260,7 @@ export default function CommanderCard3D({
   useEffect(() => {
     showFace.current?.();
   }, [showBack]);
-  const [webgl] = useState(hasWebGL);
+  const [webgl, setWebgl] = useState(hasWebGL);
   const label = commander
     ? `${playerName}'s commander: ${commander.name}`
     : `${playerName} has no commander`;
@@ -274,7 +274,16 @@ export default function CommanderCard3D({
       return;
     }
 
-    const renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    let renderer: WebGLRenderer;
+    try {
+      renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      // No context to be had (e.g. too many in use): show the flat card instead. Creating the renderer is the external
+      // system this effect syncs with, so its failure can only be learned here.
+      // eslint-disable-next-line react/set-state-in-effect
+      setWebgl(false);
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     element.appendChild(renderer.domElement);
 

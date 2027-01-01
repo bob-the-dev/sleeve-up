@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
 import Site from './Site'
 import { commanderKey, damageTaken, elimination, eliminationDetails, gameReducer, nextTurn, newGame, rollD20s, type GameState } from './game'
-import { loadSavedGame, saveGame, SAVE_VERSION } from './savedGame'
+import { loadLastPod, loadSavedGame, saveGame, saveLastPod, SAVE_VERSION } from './savedGame'
 import { clearDebugLog, DEBUG_LOG_LIMIT, loadDebugLog, logDebugEvent } from './debugLog'
 import { canPair, pairingsOf, toCommander } from './scryfall'
 import { loadNameHistory, saveNameHistory } from './nameHistory'
@@ -733,6 +733,37 @@ it('starts a rematch with the same pod and settings, straight to the roll', asyn
   expect(rematch).toMatchObject({ phase: 'roll', bracket: 3, palette: 5, damageTracking: false, activePlayer: 1, log: [] })
   expect(rematch.players.map((player) => [player.name, player.life, player.color])).toEqual(ended.players.map((player) => [player.name, 40, '#123456']))
   expect(gameReducer({ ...ended, phase: 'game' }, { type: 'rematch', rolls: [3, 20, 5, 7] }).phase).toBe('game')
+})
+
+it('remembers the last pod: a one-tap restart, or commanders and colors prefilled for returning players', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  const esika = toCommander(card('esika-khm', 'khm', '2021-02-05'))!
+  const names = ['Sanne', 'Mark', 'Bo', 'Ray']
+  const played: GameState = {
+    ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0, bracket: 3, palette: 257, damageTracking: false,
+    players: newGame().players.map((player) => ({ ...player, name: names[player.id], commanders: player.id === 1 ? [esika] : [], color: player.id === 1 ? '#123456' : null })),
+  }
+  saveLastPod(played)
+  expect(loadLastPod()?.players[1]).toEqual({ name: 'Mark', commanders: [esika], color: '#123456' })
+
+  render(<App />)
+  await user.click(screen.getByRole('button', { name: /play with previous pod/i }))
+  expect(screen.getByRole('heading', { name: 'Pick your bracket' })).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: /bracket 3/i })).toBeChecked()
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  expect(screen.getByRole('switch', { name: /damage tracking/i })).not.toBeChecked()
+  cleanup()
+  localStorage.removeItem('sleeve-up:game')
+
+  // Mark moved seats; Sanne's and Bo's seats are taken by new players.
+  render(<App />)
+  await enterNames(user, ['Alex', 'Bo', 'mark', 'Kim'])
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  expect(screen.queryByRole('img', { name: /esika/i })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Next: Bo' }))
+  await user.click(screen.getByRole('button', { name: 'Next: mark' }))
+  expect(screen.getByRole('img', { name: /esika/i })).toBeInTheDocument()
+  cleanup()
 })
 
 it('resumes a game in progress after a reload, until it ends', async () => {

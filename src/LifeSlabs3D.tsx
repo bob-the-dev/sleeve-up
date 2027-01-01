@@ -221,7 +221,14 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
     const board = element?.parentElement
     if (!element || !board || !hasWebGL()) return
 
-    const renderer = new WebGLRenderer({ antialias: true, alpha: true })
+    let renderer: WebGLRenderer
+    try {
+      renderer = new WebGLRenderer({ antialias: true, alpha: true })
+    } catch {
+      // No context to be had: the flat CSS areas stay.
+      activeCallback.current(false)
+      return
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = PCFShadowMap

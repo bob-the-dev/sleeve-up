@@ -25,6 +25,12 @@ type Props = {
   revealed: number;
   /** Called once when every die has come to rest after the throw. */
   onSettled: () => void;
+  /** Called once the tray has drawn a frame at its real size, so the throw can be seen once it starts. */
+  onReady: () => void;
+  /** Called if no WebGL context could be made for the tray (e.g. too many are in use); it then draws nothing. */
+  onFail: () => void;
+  /** The dice are thrown once this turns true: when the rest of the table is drawn too. */
+  go: boolean;
   /** Reduced motion: the dice lie still in their slots from the start. */
   still: boolean;
   /** Seats whose dice are dimmed, because they lost the roll. */
@@ -32,7 +38,7 @@ type Props = {
 };
 
 const FOV = 30;
-/** The throw starts once the setup modal has closed. */
+/** The throw starts this long after `go` (ms). */
 const THROW_DELAY = 150;
 const STEP = 1 / 120;
 /** The throw is cut short after this long, even if a die still rolls (seconds). */
@@ -74,7 +80,7 @@ type Seat = { center: Vector3; up: Vector3 };
  * by a symmetry of the icosahedron so that its result is the face that ends up on top, and the recorded throw is
  * played back.
  */
-export default function DiceTray3D({ rolls, colors, revealed, onSettled, still, dimmed }: Props) {
+export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady, onFail, go, still, dimmed }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [webgl] = useState(hasWebGL);
   const dim = useRef<(dimmed: readonly boolean[]) => void>(null);
@@ -83,8 +89,14 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, still, 
   // Read by the animation loop, which outlives renders.
   const revealedAt = useRef<number[]>([]);
   const settled = useRef(onSettled);
+  const ready = useRef(onReady);
+  const failed = useRef(onFail);
+  const going = useRef(go);
   useEffect(() => {
     settled.current = onSettled;
+    ready.current = onReady;
+    failed.current = onFail;
+    going.current = go;
   });
   useEffect(() => {
     const now = performance.now();
@@ -100,7 +112,13 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, still, 
     const seatColors = colorKey.split("|").map((seat) => seat.split(" "));
     const markers = [...element.querySelectorAll<HTMLElement>(".dice-tray-marker")];
 
-    const renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    let renderer: WebGLRenderer;
+    try {
+      renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      failed.current();
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     element.appendChild(renderer.domElement);
     const scene = new Scene();
@@ -227,39 +245,65 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, still, 
       renderer.domElement.remove();
       dim.current = null;
     };
+    let finished = still;
+    // Whether a frame has been drawn at the tray's real size (it is 0 × 0 until laid out).
+    let drawn = false;
+    const drawFirst = () => {
+      if (drawn || element.clientWidth === 0 || element.clientHeight === 0) return;
+      measure();
+      if (still) placeInSlots();
+      else scene.visible = false;
+      render();
+      drawn = true;
+      ready.current();
+    };
     const observer = new ResizeObserver(() => {
       measure();
       if (finished) {
         placeInSlots();
         render();
       }
+      drawFirst();
     });
     observer.observe(element);
+    drawFirst();
+    if (still) return disposeAll;
 
-    let finished = still;
-    if (still) {
-      placeInSlots();
-      render();
-      return disposeAll;
-    }
+    // Simulated only once the dice are thrown, when the board is laid out at its final size.
+    let throws: ReturnType<typeof simulate>;
+    let last = 0;
+    let throwEnd = 0;
+    let swaps: Quaternion[] = [];
+    const prepareThrow = () => {
+      measure();
+      const from = seats();
+      dice.forEach((die, seat) => {
+        if (from[seat]) die.rest = restingOn(die.face, from[seat].up);
+      });
+      throws = simulate(from, halfW, halfH);
+      last = throws.frames - 1;
+      throwEnd = throws.frames * STEP * 1000;
+      swaps = dice.map((die, seat) => {
+        // Whichever face ends up on top shows the result.
+        const body = throws.pose(seat, last).quaternion;
+        const height = (face: Face) => face.normal.clone().applyQuaternion(body).z;
+        const upward = faces.reduce((best, face) => (height(face) > height(best) ? face : best));
+        return faceSwap(die.face, upward);
+      });
+      scene.visible = true;
+    };
 
-    const throws = simulate(startSeats, halfW, halfH);
-    const last = throws.frames - 1;
-    const throwEnd = throws.frames * STEP * 1000;
-    const swaps = dice.map((die, seat) => {
-      // Whichever face ends up on top shows the result.
-      const body = throws.pose(seat, last).quaternion;
-      const height = (face: Face) => face.normal.clone().applyQuaternion(body).z;
-      const upward = faces.reduce((best, face) => (height(face) > height(best) ? face : best));
-      return faceSwap(die.face, upward);
-    });
-
-    const startedAt = performance.now() + THROW_DELAY;
+    let startedAt: number | null = null;
     let reported = false;
     let lingering: number | undefined;
     const quaternion = new Quaternion();
     const position = new Vector3();
     renderer.setAnimationLoop((now) => {
+      if (startedAt === null) {
+        if (!drawn || !going.current) return;
+        prepareThrow();
+        startedAt = now + THROW_DELAY;
+      }
       const elapsed = now - startedAt;
       if (elapsed < 0) return;
       if (!reported && elapsed >= throwEnd) {
