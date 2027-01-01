@@ -8,6 +8,7 @@ import {
   ExtrudeGeometry,
   Mesh,
   MeshPhysicalMaterial,
+  NoColorSpace,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
@@ -16,6 +17,7 @@ import {
   ShadowMaterial,
   Shape,
   SRGBColorSpace,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three'
@@ -59,12 +61,20 @@ const MAX_REBUILDS = 3
 /** The active player's shimmer: a soft light band sweeps across the slab (ms), then rests before the next pass. */
 const SHIMMER_SWEEP = 3200
 const SHIMMER_REST = 2200
-const SHIMMER_GLOW = new Color(0xffffff).multiplyScalar(0.16)
-/** Half the band's width and its slant, as fractions of the slab's width. */
+/** Warm gold, like the app's yellow and the dice's glowing numbers, and faint. */
+const SHIMMER_GLOW = new Color('#ffc94a').multiplyScalar(0.11)
+/** Half the band's width and its slant, as fractions of the texture's width. */
 const SHIMMER_HALF = 0.3
 const SHIMMER_SLANT = 0.125
 /** The texture is stretched this much across the slab, for a band wider than fits in the texture itself. */
-const SHIMMER_STRETCH = 1.4
+const SHIMMER_STRETCH = 1.9
+/** The life total is etched into the slab: this canvas (per slab) is stretched over its top face. */
+const ETCH_W = 1024
+const ETCH_H = 512
+/** How deep the etched grooves look (bump height at the bottom of a groove). */
+const ETCH_DEPTH = 14
+/** How far the groove's wall on the key light's side shades its floor (CSS px). */
+const ETCH_SHADOW = 3
 /** How long the slabs take to slide off the board or back (ms). */
 const AWAY_MS = 700
 const STIFFNESS = 260
@@ -191,6 +201,128 @@ type Slab = {
   tiltX: Spring
   tiltY: Spring
   twist: Spring
+  etch: Etch
+}
+
+/**
+ * The slab's etched life total. Red: the groove (sharp). Green: its depth, blurred so the groove has sloped
+ * walls. Drawn where the area's (transparent) DOM total sits, so it lines up exactly and follows the layout.
+ */
+type Etch = { canvas: HTMLCanvasElement; texture: CanvasTexture; on: { value: number }; shadow: { value: Vector2 }; key: string }
+
+function createEtch(): Etch {
+  const canvas = document.createElement('canvas')
+  canvas.width = ETCH_W
+  canvas.height = ETCH_H
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = NoColorSpace
+  texture.anisotropy = 4
+  return { canvas, texture, on: { value: 0 }, shadow: { value: new Vector2() }, key: '' }
+}
+
+/** Redraws the etched total when it (or where it sits on the card) changes. */
+function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
+  const total = card.querySelector<HTMLElement>('.life-value > .life-total, .player-body > .life-total')
+  const w = card.offsetWidth
+  const h = card.offsetHeight
+  if (!total || !w || !h) {
+    if (etch.key === '') return false
+    etch.key = ''
+    etch.on.value = 0
+    return true
+  }
+  // Offsets ignore the seats' 180° turn, so this is where the total sits from its player's point of view.
+  let x = card.clientLeft
+  let y = card.clientTop
+  for (let element: HTMLElement | null = total; element && element !== card; element = element.offsetParent as HTMLElement | null) {
+    x += element.offsetLeft
+    y += element.offsetTop
+  }
+  const style = getComputedStyle(total)
+  const font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+  const text = total.textContent ?? ''
+  const key = [text, font, x, y, total.offsetWidth, total.offsetHeight, w, h].join('|')
+  if (key === etch.key) return false
+  etch.key = key
+  // Toward the key light in the slab's UVs (u right, v up from its player's view; the top seats are turned round).
+  const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar(turned ? -ETCH_SHADOW : ETCH_SHADOW)
+  etch.shadow.value.set(toLight.x / w, toLight.y / h)
+  const context = etch.canvas.getContext('2d')!
+  context.setTransform(1, 0, 0, 1, 0, 0)
+  context.filter = 'none'
+  context.globalCompositeOperation = 'source-over'
+  context.fillStyle = '#000'
+  context.fillRect(0, 0, ETCH_W, ETCH_H)
+  // The canvas covers the whole card, whatever its size (the texture is stretched back over the slab).
+  context.setTransform(ETCH_W / w, 0, 0, ETCH_H / h, 0, 0)
+  context.font = font
+  context.textAlign = 'center'
+  context.textBaseline = 'alphabetic'
+  // Like CSS with line-height 1: the font's ascent and descent are centered in the line box.
+  const metrics = context.measureText(text)
+  const size = parseFloat(style.fontSize)
+  const ascent = metrics.fontBoundingBoxAscent
+  const baseline = y + (total.offsetHeight - (ascent + metrics.fontBoundingBoxDescent)) / 2 + ascent
+  const center = x + total.offsetWidth / 2
+  context.globalCompositeOperation = 'lighter'
+  context.filter = `blur(${(size * 0.04 * ETCH_W) / w}px)`
+  context.fillStyle = '#00ff00'
+  context.fillText(text, center, baseline)
+  context.filter = 'none'
+  context.fillStyle = '#ff0000'
+  context.fillText(text, center, baseline)
+  etch.texture.needsUpdate = true
+  etch.on.value = 1
+  return true
+}
+
+/** Etches the life total into the slab's top face: unpainted, in the slab's own color, recessed with sloped walls. */
+function etchShader(material: MeshPhysicalMaterial, etch: Etch) {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      etchMap: { value: etch.texture },
+      etchOn: etch.on,
+      etchDepth: { value: ETCH_DEPTH },
+      etchShadow: etch.shadow,
+    })
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vSlabZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlabZ = position.z;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying float vSlabZ;
+uniform sampler2D etchMap;
+uniform float etchOn;
+uniform float etchDepth;
+uniform vec2 etchShadow;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+// Only on the flat top face (z = 0), not the bevel and walls, whose UVs run on past it.
+float etchTop = etchOn * step(-0.5, vSlabZ);
+vec4 etchTexel = texture2D(etchMap, vMapUv);
+float etchGroove = etchTexel.r * etchTop;
+// The floor gets less light than the surface, lies in the shadow of the wall on the light's side, and darkens
+// toward the walls.
+float etchShaded = etchGroove * (1.0 - texture2D(etchMap, vMapUv + etchShadow).g);
+float etchCavity = etchGroove * (1.0 - etchTexel.g);
+diffuseColor.rgb *= 1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity;`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+if (etchTop > 0.0) {
+  vec2 etchDx = dFdx(vMapUv);
+  vec2 etchDy = dFdy(vMapUv);
+  float etchH = -etchDepth * texture2D(etchMap, vMapUv).g;
+  vec2 etchSlope = vec2(-etchDepth * texture2D(etchMap, vMapUv + etchDx).g - etchH, -etchDepth * texture2D(etchMap, vMapUv + etchDy).g - etchH);
+  normal = perturbNormalArb(-vViewPosition, normal, etchSlope, faceDirection);
+}`,
+      )
+  }
 }
 
 /**
@@ -315,7 +447,9 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       // Tilt in the slab's own frame, then turn it to face its player.
       mesh.rotation.order = 'ZYX'
       scene.add(mesh)
-      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring() }
+      const etch = createEtch()
+      etchShader(material, etch)
+      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch }
       slabs[seat] = slab
       return slab
     }
@@ -390,6 +524,13 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
     observer.observe(board)
     resize()
 
+    // Etched before the web font loaded would keep the fallback font: redraw them once it has.
+    let disposed = false
+    document.fonts?.ready.then(() => {
+      if (disposed) return
+      for (const slab of slabs) if (slab) slab.etch.key = '-'
+    })
+
     let last = performance.now()
     // How far the slabs have slid off the board (0–1); they start where they belong.
     let gone = awayRef.current ? 1 : 0
@@ -413,6 +554,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
           slab.height = h
           dirty = true
         }
+        if (updateEtch(slab.etch, card, seat < 2)) dirty = true
         const x = card.offsetLeft + w / 2 - width / 2
         // The top row slides up and the bottom row down, fully past the canvas's bleed.
         const slide = easeInOut(gone) * (height / 2 + h / 2 + BLEED + DEPTH) * (seat < 2 ? 1 : -1)
@@ -482,6 +624,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
     })
 
     return () => {
+      disposed = true
       window.clearTimeout(rebuild)
       renderer.domElement.removeEventListener('webglcontextlost', onLost)
       renderer.domElement.removeEventListener('webglcontextrestored', onRestored)
@@ -492,6 +635,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       for (const slab of slabs) {
         slab?.mesh.geometry.dispose()
         slab?.mesh.material.dispose()
+        slab?.etch.texture.dispose()
       }
       floor.geometry.dispose()
       floor.material.dispose()

@@ -63,6 +63,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .life-slabs canvas { display: block; }
 .has-slabs > .player-card { background-color: transparent; }
 .has-slabs > .player-card::before { display: none; }
+/* The slabs etch the life totals into their top faces (LifeSlabs3D); the DOM totals stay for layout and screen readers. */
+.has-slabs > .player-card > .player-body > .life-total, .has-slabs > .player-card .life-value > .life-total { color: transparent; text-shadow: none; }
 /* With slabs, dimmed seats darken the slab itself (LifeSlabs3D) rather than a flat overlay on top of it. */
 .has-slabs > .player-card.roll-loser, .has-slabs > .player-card.eliminated { box-shadow: none; border-color: transparent; }
 /* Strongest at the bottom center (from the player's point of view), fading out toward the top. */
@@ -91,9 +93,11 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .life-zone-minus { left: 0; }
 .life-zone-plus { right: 0; }
 .player-card.active .life-zone { width: 50%; align-items: flex-end; padding-bottom: .7875rem; }
-/* Same size on every card (based on the board, not the card); fits three digits in the active square. */
+/* Same size on every card (based on the board, not the card): Blinker's digits are .637em tall, so .628 of a tile's
+   height makes them 40% of it (30% on the active tile, .471); three digits (1.5em wide) still fit the active square. */
 /* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
-.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc((100cqh - var(--board-gap)) / 2 * .3857), calc((100cqw - var(--board-gap)) / 2 * .5)); line-height: 1; white-space: nowrap; }
+.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc((100cqh - var(--board-gap)) / 2 * .628), calc((100cqw - var(--board-gap)) / 2 * .5)); line-height: 1; white-space: nowrap; }
+.player-card.active .life-total { font-size: min(calc((100cqh - var(--board-gap)) / 2 * .471), calc((100cqw - var(--board-gap)) / 2 * .5)); }
 .roll-value .life-total { font-size: calc((100cqh - var(--board-gap)) / 2 * .25); }
 .pass-zone { width: max(0px, calc(100% - (100cqh - var(--board-gap)) / 2 - .5rem)); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .5rem; animation: pass-in .45s ease-out both; }
 /* The controls sit against the active square (seats 1 and 2 are rotated, so their local start/end are mirrored). */
@@ -172,11 +176,13 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .game-menu-list button { padding: .6rem .75rem; border: 0; border-radius: 4px; background: transparent; color: var(--white); font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; text-align: left; white-space: nowrap; }
 .game-menu-list button:hover, .game-menu-list button:focus-visible { background: rgb(255 255 255 / .08); }
 /* The running change of an open life change (see LIFE_CHANGE_WINDOW), in Roboto so it reads apart from the total. */
-.life-value { position: relative; }
+/* Raised 15% of the tile's height above its center (a relative top % resolves against the full-height .player-body). */
+.life-value { position: relative; top: -15%; }
 .undo-toast-region { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .undo-toast { max-width: 60%; margin: 0; padding: .6rem 1.1rem; border-radius: 999px; background: rgb(17 19 20 / .92); color: var(--white); box-shadow: 0 .3rem 1.2rem rgb(0 0 0 / .5); font-size: .9rem; font-weight: 700; text-align: center; animation: undo-toast 2.5s ease-out both; }
 @keyframes undo-toast { 0% { opacity: 0; transform: scale(.92); } 8%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
-.life-delta { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: .2rem; font-family: Roboto, system-ui, sans-serif; font-size: 1rem; font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Beside the digits, centered on their ink (Blinker's digits sit a little below the line box's middle). */
+.life-delta { position: absolute; top: 55%; left: 100%; transform: translateY(-50%); margin-left: .3rem; font-family: Roboto, system-ui, sans-serif; font-size: 1rem; font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .round-counter { text-align: center; margin: .3rem 0 0; }
 
 @media (hover: hover) and (pointer: fine) {
