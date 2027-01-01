@@ -19,6 +19,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three'
+import { hasWebGL } from './webgl'
 
 type Props = {
   /** Each seat's life total; a change makes that seat's slab react. */
@@ -64,12 +65,6 @@ const SHIMMER_SLANT = 0.125
 const SHIMMER_STRETCH = 1.4
 const STIFFNESS = 260
 const DAMPING = 11
-
-const hasWebGL = () => {
-  if (typeof WebGLRenderingContext === 'undefined') return false
-  const canvas = document.createElement('canvas')
-  return Boolean(canvas.getContext('webgl2') ?? canvas.getContext('webgl'))
-}
 
 function slabGeometry(width: number, height: number) {
   // The bevel grows outward, so the shape is inset by it to keep the slab inside its area.

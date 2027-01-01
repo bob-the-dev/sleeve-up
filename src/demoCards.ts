@@ -9,6 +9,7 @@ function card(name: string, id: string, oracleId: string, set: 'sld' | 'cmr' | '
     name, id, oracleId, set, setName, collectorNumber, released,
     imageUrl: `https://cards.scryfall.io/normal/${imagePath}`,
     artUrl: `https://cards.scryfall.io/art_crop/${imagePath}`,
+    backImageUrl: null,
     pairings: [{ kind }],
   }
 }

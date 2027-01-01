@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Commander } from './scryfall'
+import { fetchBackImage, type Commander } from './scryfall'
 
 const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
 
@@ -16,7 +16,6 @@ type Props = {
   still: boolean
   autoFocus?: boolean
   trackMotion?: boolean
-  motionWarning?: string
   /** The card is drawn and starts growing out of its corner; hide the corner card now. */
   onShown: () => void
   onClose: () => void
@@ -26,10 +25,11 @@ const DURATION = 420
 const EASING = 'cubic-bezier(.2, .8, .2, 1)'
 
 /** The enlarged commander card: centered, with its bottom toward the lower short edge. */
-export function CommanderZoom({ playerName, commanders, onSwap, origin, originAngle, still, autoFocus = true, trackMotion = true, motionWarning = '', onShown, onClose }: Props) {
+export function CommanderZoom({ playerName, commanders, onSwap, origin, originAngle, still, autoFocus = true, trackMotion = true, onShown, onClose }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const backdrop = useRef<HTMLDivElement>(null)
   const swapButton = useRef<HTMLButtonElement>(null)
+  const flipButton = useRef<HTMLButtonElement>(null)
   const closing = useRef(false)
   // Wait until the card is drawn face up, so it visibly grows out of its corner instead of popping in halfway.
   const [ready, setReady] = useState(false)
@@ -38,8 +38,13 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
     angle: window.screen.orientation?.angle ?? window.orientation ?? 0,
   }))
   const [bottomDown, setBottomDown] = useState(true)
-  const [flipped, setFlipped] = useState(false)
-  const [noMotion, setNoMotion] = useState(false)
+  // Back-face images looked up for commanders saved before they were stored, and the cards turned to their back.
+  const [lookedUp, setLookedUp] = useState<Record<string, string | null>>({})
+  const [backShown, setBackShown] = useState<string[]>([])
+  const backImage = (commander: Commander) => commander.backImageUrl !== undefined ? commander.backImageUrl : lookedUp[commander.id] ?? null
+  const unknownBacks = commanders.filter((commander) => commander.backImageUrl === undefined).map((commander) => commander.id).join(' ')
+  const frontCard = commanders[0] as Commander | undefined
+  const frontFlips = frontCard !== undefined && backImage(frontCard) !== null
   const touch = window.matchMedia?.('(pointer: coarse)').matches ?? false
 
   useEffect(() => {
@@ -59,28 +64,29 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
 
   useEffect(() => {
     if (!trackMotion || !touch) return
-    let received = false
     const update = (event: DeviceOrientationEvent) => {
       if (event.beta === null || !Number.isFinite(event.beta)) return
-      received = true
-      setNoMotion(false)
       // When nearly flat or exactly sideways, retain the previous edge instead of jittering.
       const vertical = Math.sin(event.beta * Math.PI / 180)
       if (Math.abs(vertical) > 0.15) setBottomDown(vertical > 0)
     }
     window.addEventListener('deviceorientation', update)
-    const timer = window.setTimeout(() => { if (!received) setNoMotion(true) }, 2500)
-    return () => {
-      window.removeEventListener('deviceorientation', update)
-      window.clearTimeout(timer)
-    }
+    return () => window.removeEventListener('deviceorientation', update)
   }, [touch, trackMotion])
+
+  useEffect(() => {
+    let current = true
+    for (const id of unknownBacks.split(' ').filter(Boolean)) {
+      fetchBackImage(id).then((url) => current && setLookedUp((known) => ({ ...known, [id]: url })), () => {})
+    }
+    return () => { current = false }
+  }, [unknownBacks])
 
   // Turn the shorter way round from the corner card to the enlarged one.
   const screenAngle = ((view.angle % 360) + 360) % 360
   const matchingAngle = screenAngle % 180 === (view.portrait ? 0 : 90)
   const baseAngle = touch && matchingAngle ? -screenAngle : view.portrait ? 0 : -90
-  const endAngle = baseAngle + (bottomDown ? 0 : 180) + (flipped ? 180 : 0) - (view.portrait ? 90 : 0)
+  const endAngle = baseAngle + (bottomDown ? 0 : 180) - (view.portrait ? 90 : 0)
   const end = endAngle + 360 * Math.round((originAngle - endAngle) / 360)
 
   const fromCorner = () => {
@@ -108,7 +114,7 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
     if (closing.current) return
     closing.current = true
     if (!canAnimate()) return onClose()
-    for (const fading of [backdrop.current, swapButton.current]) fading?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DURATION, fill: 'forwards' })
+    for (const fading of [backdrop.current, swapButton.current, flipButton.current]) fading?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DURATION, fill: 'forwards' })
     box.current!.animate(fromCorner().reverse(), { duration: DURATION, easing: EASING, fill: 'forwards' }).finished.then(onClose, onClose)
   }
 
@@ -141,19 +147,28 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
           </svg>
         </button>
       )}
-      {ready && (
-        <button className="commander-rotate" type="button" aria-label="Rotate commander view 180 degrees" onClick={(event) => {
-          event.stopPropagation()
-          setFlipped((current) => !current)
-        }}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6" /></svg>
-        </button>
-      )}
-      {(motionWarning || noMotion) && <p className="commander-motion-warning" role="status">{motionWarning || 'Motion unavailable. Use Rotate to adjust.'}</p>}
       <div
         ref={box}
         className="commander-zoom-box"
         style={{ transform: `translate(-50%, -50%) rotate(${end}deg)`, visibility: ready ? undefined : 'hidden' }}>
+        {/* Inside the box, so it stays at the card's top edge however the card is turned. */}
+        {frontCard && frontFlips && ready && (
+          <button
+            ref={flipButton}
+            className="commander-flip"
+            type="button"
+            aria-pressed={backShown.includes(frontCard.id)}
+            aria-label={`Turn ${frontCard.name} to its other face`}
+            onClick={(event) => {
+              event.stopPropagation()
+              setBackShown((shown) => shown.includes(frontCard.id) ? shown.filter((id) => id !== frontCard.id) : [...shown, frontCard.id])
+            }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5" />
+            </svg>
+          </button>
+        )}
         <Suspense fallback={null}>
           {/* A stable order keeps each canvas in place; the classes move the cards, so a swap animates. */}
           {[...commanders].sort((a, b) => a.id.localeCompare(b.id)).map((commander) => {
@@ -166,7 +181,8 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
               >
                 <CommanderCard3D
                   playerName={playerName}
-                  commander={commander}
+                  commander={{ ...commander, backImageUrl: backImage(commander) }}
+                  showBack={backShown.includes(commander.id)}
                   still={still}
                   variant="zoom"
                   className="commander-zoom-card"

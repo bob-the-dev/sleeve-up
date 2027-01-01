@@ -14,6 +14,8 @@ export type Commander = {
   imageUrl: string
   /** Front-face art crop. */
   artUrl: string
+  /** Back-face card image of a double-faced card, null for a single face (missing on entries saved before flipping existed). */
+  backImageUrl?: string | null
   /** How this card can share the command zone with a second commander (missing on entries saved before pairings existed). */
   pairings?: Pairing[]
   /** The card's color identity as WUBRG letters (missing on entries saved before colors were suggested). */
@@ -128,6 +130,8 @@ export function toCommander(card: ScryfallCard): Commander | null {
     released: card.released_at,
     imageUrl: images.normal,
     artUrl: images.art_crop ?? images.normal,
+    // Only double-faced cards have an image per face.
+    backImageUrl: card.image_uris ? null : card.card_faces?.[1]?.image_uris?.normal ?? null,
     pairings: pairingsOf(card),
     ...(card.color_identity && { colorIdentity: card.color_identity }),
   }
@@ -162,6 +166,19 @@ export async function fetchCommander(id: string, signal?: AbortSignal): Promise<
   const response = await fetch(`${API}/cards/${id}`, { headers: { Accept: 'application/json' }, signal })
   if (!response.ok) throw new Error(`Scryfall responded with ${response.status}`)
   return toCommander((await response.json()) as ScryfallCard)
+}
+
+const backImages = new Map<string, Promise<string | null>>()
+
+/** The back-face image of a printing, looked up once (for commanders saved before it was stored). */
+export function fetchBackImage(id: string): Promise<string | null> {
+  let image = backImages.get(id)
+  if (!image) {
+    image = fetchCommander(id).then((card) => card?.backImageUrl ?? null)
+    image.catch(() => backImages.delete(id))
+    backImages.set(id, image)
+  }
+  return image
 }
 
 /** Every paper printing of a card, newest first. */

@@ -39,6 +39,7 @@ const isCommander = isShape({
   released: isString,
   imageUrl: isString,
   artUrl: isString,
+  backImageUrl: (value) => value === undefined || value === null || isString(value),
   pairings: (value) => value === undefined || isArrayOf(isPairing)(value),
   colorIdentity: (value) => value === undefined || isArrayOf((color) => ['W', 'U', 'B', 'R', 'G'].includes(color as string))(value),
 })

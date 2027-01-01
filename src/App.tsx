@@ -14,7 +14,7 @@ import {
 import { clickedControlLabel, copyDebugLog, downloadDebugLog, installDebugConsole, logDebugEvent } from './debugLog'
 import { loadSavedGame, saveGame } from './savedGame'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
-import { paletteColor, palettes, paletteStyle, seatColors } from './palettes'
+import { foreground, paletteColor, palettes, paletteStyle, seatColors } from './palettes'
 import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander } from './scryfall'
 import { TileColorPicker } from './TileColorPicker'
 import { useGameInputLock } from './useGameInputLock'
@@ -23,6 +23,7 @@ import type { DemoFrame } from './demos'
 // three.js is only downloaded when the roll starts.
 const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
 const LifeSlabs3D = lazy(() => import('./LifeSlabs3D'))
+const D20Die3D = lazy(() => import('./D20Die3D'))
 
 /**
  * Each damage tracker is 40% of the row, so two fit fully; the rest are reached with the chevrons only (no scrolling).
@@ -68,8 +69,9 @@ export function DemoApp({ frame, onCardReady }: { frame: DemoFrame; onCardReady:
 const prefersReducedMotion = () =>
   typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** Delay before the first roll is revealed, then between reveals (ms). */
-const FIRST_REVEAL = 1000
+/** Delay before the first roll is revealed, then between reveals (ms). Each seat's d20 is thrown so it lands on its reveal. */
+const FIRST_REVEAL = 1400
+const THROW_MS = 1200
 const TOAST_DURATION = 2500
 const REVEAL_INTERVAL = 600
 /** Delay before the first commander card flips face up, then between seats (ms). */
@@ -111,8 +113,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [commanderSeat, setCommanderSeat] = useState(0)
   const [commanderSlot, setCommanderSlot] = useState<0 | 1>(0)
   const [zoom, setZoom] = useState<{ seat: number; origin: HTMLElement; shown: boolean } | null>(null)
-  const [motionWarning, setMotionWarning] = useState('')
-  const motionRequest = useRef(0)
   const [bracket, setBracket] = useState<number | null>(null)
   const [damageTracking, setDamageTracking] = useState(true)
   // The pass zone remounts next to each new active player; keep keyboard focus on the button that moved it.
@@ -145,7 +145,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   // Commanders remembered before partners or colors were supported lack pairing info and color identity; look them up so a
   // partner step can follow and colors can be suggested.
   const incompleteCommander = game.phase === 'commanders'
-    ? (commanders[commanderSeat] ?? []).find((commander) => commander.pairings === undefined || commander.colorIdentity === undefined) ?? null
+    ? (commanders[commanderSeat] ?? []).find((commander) => commander.pairings === undefined || commander.colorIdentity === undefined || commander.backImageUrl === undefined) ?? null
     : null
   useEffect(() => {
     if (!incompleteCommander) return
@@ -153,7 +153,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     fetchCommander(incompleteCommander.id, controller.signal)
       .then((card) => {
         if (!card) return
-        const update = { pairings: card.pairings ?? [], colorIdentity: card.colorIdentity ?? [] }
+        const update = { pairings: card.pairings ?? [], colorIdentity: card.colorIdentity ?? [], backImageUrl: card.backImageUrl ?? null }
         setCommanders((current) =>
           current.map((zone) => zone.map((commander) => (commander.oracleId === incompleteCommander.oracleId ? { ...commander, ...update } : commander))),
         )
@@ -202,20 +202,13 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
 
   const showToast = (text: string) => setToast((current) => ({ id: (current?.id ?? 0) + 1, text }))
   const openCommander = (seat: number, origin: HTMLElement) => {
-    const requestId = ++motionRequest.current
-    setMotionWarning('')
+    // iOS only delivers device tilt after permission, which must be requested from this tap.
     if (window.matchMedia?.('(pointer: coarse)').matches) {
       const sensor = window.DeviceOrientationEvent as (typeof DeviceOrientationEvent & { requestPermission?: () => Promise<PermissionState> }) | undefined
-      const warn = () => {
-        if (motionRequest.current === requestId) setMotionWarning('Motion unavailable. Use Rotate to adjust.')
-      }
-      if (!sensor) warn()
-      else if (sensor.requestPermission) {
-        try {
-          sensor.requestPermission().then((result) => { if (result !== 'granted') warn() }, warn)
-        } catch {
-          warn()
-        }
+      try {
+        sensor?.requestPermission?.().catch(() => {})
+      } catch {
+        // Without permission the card keeps its default orientation.
       }
     }
     setZoom({ seat, origin, shown: false })
@@ -314,6 +307,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     }
     const pending = inGame ? openLifeChange(game.log, player.id, now) : null
     const relevantCommander = player.commanders.find((commander) => !isBackground(commander))
+    const dieColor = seatColors(game.palette, game.players.map((seat) => seat.color))[player.id]
 
     return (
       <article className={className} key={player.id} aria-label={player.name} aria-current={isActive ? 'true' : undefined}>
@@ -328,6 +322,9 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 <span className="life-total" aria-label={`${player.name} roll`}>
                   {player.id < shownRolls ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
                 </span>
+                <Suspense fallback={null}>
+                  <D20Die3D value={game.rolls[player.id]} delay={FIRST_REVEAL + player.id * REVEAL_INTERVAL - THROW_MS} duration={THROW_MS} still={reduceMotion} color={dieColor} ink={foreground(dieColor) === 'var(--black)' ? '#111314' : '#ffffff'} />
+                </Suspense>
                 {isWinner && <span className="roll-label">Goes first</span>}
               </div>
               <Suspense fallback={<div className="commander-3d" />}>
@@ -535,9 +532,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           origin={zoom.origin}
           originAngle={peekAngle(zoom.seat)}
           still={reduceMotion}
-          motionWarning={motionWarning}
           onShown={() => setZoom((current) => current && { ...current, shown: true })}
-          onClose={() => { motionRequest.current += 1; setZoom(null) }}
+          onClose={() => setZoom(null)}
         />
       )}
       </div>

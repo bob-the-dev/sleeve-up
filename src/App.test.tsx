@@ -27,7 +27,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-const FULL_REVEAL = 1000 + 3 * 600
+const FULL_REVEAL = 1400 + 3 * 600
 
 function demoStatus(scenario: string, status: 'ready' | 'error') {
   const iframe = document.querySelector('iframe')
@@ -824,14 +824,22 @@ it('picks a commander from Scryfall by its front face, with another version, and
   expect(screen.getByRole('img', { name: 'Player 2 has no commander' })).toBeInTheDocument()
 
   // In game the card peeks out of its corner (only for players with a commander) and enlarges on a tap.
-  await act(() => vi.advanceTimersByTimeAsync(3000))
+  await act(() => vi.advanceTimersByTimeAsync(FULL_REVEAL))
   await user.click(screen.getByRole('button', { name: /^Start game/ }))
   expect(screen.getAllByRole('button', { name: /^Show .+'s commander/ })).toHaveLength(1)
   await user.click(await screen.findByRole('button', { name: "Show Player 1's commander, Esika, God of the Tree" }))
   expect(await screen.findByRole('button', { name: "Close Player 1's commander, Esika, God of the Tree" })).toHaveFocus()
   // The corner card hides while its enlarged copy is shown.
   await waitFor(() => expect(screen.queryByRole('button', { name: /^Show Player 1's commander/ })).not.toBeInTheDocument())
-  expect(screen.getByRole('img', { name: "Player 1's commander: Esika, God of the Tree" }).querySelector('img')).toHaveAttribute('src', 'sld-front.jpg')
+  const enlarged = screen.getByRole('img', { name: "Player 1's commander: Esika, God of the Tree" }).querySelector('img')
+  expect(enlarged).toHaveAttribute('src', 'sld-front.jpg')
+  // A double-faced card can be turned to its back face and back again.
+  const flip = screen.getByRole('button', { name: 'Turn Esika, God of the Tree to its other face' })
+  await user.click(flip)
+  expect(flip).toHaveAttribute('aria-pressed', 'true')
+  expect(enlarged).toHaveAttribute('src', 'sld-back.jpg')
+  await user.click(flip)
+  expect(enlarged).toHaveAttribute('src', 'sld-front.jpg')
   await user.keyboard('{Escape}')
   expect(screen.queryByRole('button', { name: /^Close Player 1's commander/ })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: /^Show Player 1's commander/ })).toBeVisible()
@@ -1155,23 +1163,21 @@ it('picks a partner as a second card, swaps it to the front and remembers the pa
   expect(screen.getByRole('button', { name: "Next: Player 1's partner" })).toBeInTheDocument()
 })
 
-it('requests motion permission on opening and offers manual rotation if denied', async () => {
+it('requests motion permission on opening, without a manual rotation fallback', async () => {
   const requestPermission = vi.fn().mockResolvedValue('denied')
   vi.stubGlobal('DeviceOrientationEvent', { requestPermission })
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(pointer: coarse)' })))
   const game = newGame()
   game.players[0].commanders = [partnerPairs[0][0]]
   saveGame({ ...game, phase: 'game', activePlayer: 0, startingPlayer: 0 })
-  const { container } = render(<App />)
+  render(<App />)
   fireEvent.click(screen.getByRole('button', { name: "Show Player 1's commander, Tymna the Weaver" }))
   expect(requestPermission).toHaveBeenCalledOnce()
-  await waitFor(() => expect(screen.getByText('Motion unavailable. Use Rotate to adjust.')).toBeInTheDocument())
-  const rotate = await screen.findByRole('button', { name: 'Rotate commander view 180 degrees' })
-  const box = container.querySelector('.commander-zoom-box')!
-  const before = box.getAttribute('style')
-  fireEvent.click(rotate)
-  expect(box.getAttribute('style')).not.toBe(before)
-  expect(rotate).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: /^Close Player 1's commander/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Rotate commander view/ })).not.toBeInTheDocument()
+  expect(screen.queryByText(/Motion unavailable/)).not.toBeInTheDocument()
+  // Demo cards are known to be single-faced, so nothing is looked up and there is no flip button.
+  expect(screen.queryByRole('button', { name: /to its other face/ })).not.toBeInTheDocument()
 })
 
 it('slips a card inside its sleeve without any corner sticking out', () => {

@@ -52,7 +52,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .game-meta, .turn-summary, .round-counter { font-size: .68rem; color: var(--gray); }
 .game-meta { overflow-wrap: anywhere; }
 .turn-summary { color: var(--yellow); white-space: nowrap; }
-.board { flex: 1; min-height: 0; position: relative; isolation: isolate; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: var(--board-gap); container-type: size; --board-gap: 1.25rem; }
+.board { flex: 1; min-height: 0; position: relative; isolation: isolate; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: var(--board-gap); container-type: size; --board-gap: .75rem; }
 /* The wide gap is the gutter the 3D slab walls run down into. Cards are at most 2:1 (twice the cell height, (100cqh - gap) / 2); the active card shrinks to a square. Cards are pinned toward the board center so only the width animates. */
 .player-card { width: min(100%, calc(100cqh - var(--board-gap))); min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; border: 2px solid transparent; padding: .25rem; transition: width .45s cubic-bezier(.2, .8, .2, 1); }
 /* A fine grain gives the flat seat colors a printed, slightly gritty feel. */
@@ -297,6 +297,12 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-3d img, .commander-3d-back { position: absolute; inset: 5% auto 5% 50%; height: 90%; aspect-ratio: 63 / 88; transform: translateX(-50%); border-radius: 5.3% / 3.8%; object-fit: cover; }
 .commander-3d-back { background: var(--app-bg); border: .15rem solid var(--yellow); }
 .roll-value { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; }
+/* The die's box is the resting die; its canvas is three times larger, so the throw has room. It lands on top of the card. */
+.roll-value { z-index: 2; }
+.roll-die { position: relative; width: calc((100cqh - var(--board-gap)) / 2 * .42); aspect-ratio: 1; pointer-events: none; }
+.roll-die canvas { position: absolute; left: -100%; top: -100%; width: 300%; height: 300%; }
+/* The die shows the number; keep it for assistive technology only. */
+.roll-value:has(.roll-die) > .life-total { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .roll-label { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
 /* Losing seats dim their area, number and name, but never their commander card. */
 .player-card { transition: width .45s cubic-bezier(.2, .8, .2, 1), box-shadow .3s; }
@@ -337,9 +343,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-swap { position: absolute; top: 50%; left: calc(50% + min(75cqh, 43cqw)); z-index: 1; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--yellow); color: var(--black); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
 .commander-swap svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .commander-swap:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
-.commander-rotate { position: absolute; top: calc(50% + 3.5rem); left: calc(50% + min(75cqh, 43cqw)); z-index: 1; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--black); color: var(--white); }
-.commander-rotate svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.commander-motion-warning { position: absolute; z-index: 2; left: 50%; bottom: .75rem; transform: translateX(-50%); margin: 0; padding: .4rem .6rem; background: var(--black); color: var(--white); font-size: .7rem; white-space: nowrap; pointer-events: none; }
+.commander-flip { position: absolute; top: -1.9rem; left: 50%; z-index: 2; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--black); color: var(--white); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
+.commander-flip svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.commander-flip:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
 .commander-zoom-slot { position: absolute; inset: 0; z-index: 1; transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
 .commander-zoom-slot.back { z-index: 0; cursor: pointer; transform: translate(-3%, -20%) rotate(-7deg) scale(.94); }
 .commander-peek-card img, .commander-zoom-card img { width: 100%; height: 100%; border-radius: 5.3% / 3.8%; object-fit: contain; }
@@ -350,11 +356,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-zoom-box { --zoom-width: min(100cqh, 64cqw); position: absolute; top: 50%; left: 50%; width: var(--zoom-width); height: calc(var(--zoom-width) / (63 / 88) * 1.06 / 1.12); }
 @media (orientation: portrait) {
   .commander-zoom-box { --zoom-width: min(90cqh, calc(58cqw * (63 / 88) * 1.12 / 1.06)); }
-  .commander-swap { left: calc(50% + min(70cqh, 39cqw)); top: calc(50cqh - 2rem); transform: translate(-50%, -50%) rotate(-90deg); }
-  .commander-rotate { left: calc(50% + min(70cqh, 39cqw)); top: calc(50cqh + 2rem); transform: translate(-50%, -50%) rotate(-90deg); }
-  .commander-motion-warning { left: calc(100% - 1rem); top: 50%; bottom: auto; transform: translate(-50%, -50%) rotate(-90deg); }
+  .commander-swap { left: calc(50% + min(70cqh, 39cqw)); top: 50cqh; transform: translate(-50%, -50%) rotate(-90deg); }
 }
-
 
 .summary-screen { background: var(--app-bg); color: var(--white); height: 100%; display: flex; flex-direction: column; padding: .75rem 1rem; }
 .summary-content { flex: 1; display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); grid-template-rows: minmax(0, 1fr); gap: 1.5rem; padding: .5rem .4rem; min-height: 0; }
@@ -457,7 +460,7 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
   .player-card { transition: none; }
   .pass-zone, .roll-start, .damage-close { animation: none; }
   .roll-value, .commander-3d { transition: none; }
-  .commander-zoom-backdrop, .commander-swap { animation: none; }
+  .commander-zoom-backdrop, .commander-swap, .commander-flip { animation: none; }
   .undo-toast { animation: none; }
   .damage-tracker, .damage-tracker-track { transition: none; }
   .commander-peek { transition: none; }

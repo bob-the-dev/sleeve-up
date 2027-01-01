@@ -23,6 +23,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
+import { hasWebGL } from "./webgl";
 import type { Commander } from "./scryfall";
 import { CARD_H, CARD_W, SLEEVE_H, SLEEVE_W, sleeveSlip } from "./sleeve";
 
@@ -42,6 +43,8 @@ type Props = {
   className?: string;
   /** Called once the card has been drawn face up (or, without WebGL, once mounted). */
   onReady?: () => void;
+  /** Show the back face of a double-faced card: the sleeved card spins round and comes back with it (zoom only). */
+  showBack?: boolean;
 };
 
 /** How much of the box the card may use (height, width), leaving room for the sway. */
@@ -55,38 +58,34 @@ const THICKNESS = 0.012;
 const SLEEVE_GAP = 0.003;
 const SLEEVE_DEPTH = THICKNESS + 2 * SLEEVE_GAP;
 const FLIP_MS = 900;
+/** A full turn to change faces; the art swaps while the sleeve's back faces the viewer. */
+const TURN_MS = 800;
+const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 const FOV = 30;
 const KEY = 1.4;
 const KEY_POSITION = new Vector3(1.5, 2, 3);
-
-const hasWebGL = () => {
-  if (typeof WebGLRenderingContext === "undefined") return false;
-  const canvas = document.createElement("canvas");
-  return Boolean(canvas.getContext("webgl2") ?? canvas.getContext("webgl"));
-};
 
 function roundedRect(w: number, h: number, r: number) {
   const x = -w / 2,
     y = -h / 2;
   const shape = new Shape();
   if (r === 0) {
-    // Sleeves have square corners.
     shape.moveTo(x, y);
     shape.lineTo(x + w, y);
     shape.lineTo(x + w, y + h);
     shape.lineTo(x, y + h);
     shape.lineTo(x, y);
-    return shape;
+  } else {
+    shape.moveTo(x + r, y);
+    shape.lineTo(x + w - r, y);
+    shape.quadraticCurveTo(x + w, y, x + w, y + r);
+    shape.lineTo(x + w, y + h - r);
+    shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    shape.lineTo(x + r, y + h);
+    shape.quadraticCurveTo(x, y + h, x, y + h - r);
+    shape.lineTo(x, y + r);
+    shape.quadraticCurveTo(x, y, x + r, y);
   }
-  shape.moveTo(x + r, y);
-  shape.lineTo(x + w - r, y);
-  shape.quadraticCurveTo(x + w, y, x + w, y + r);
-  shape.lineTo(x + w, y + h - r);
-  shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  shape.lineTo(x + r, y + h);
-  shape.quadraticCurveTo(x, y + h, x, y + h - r);
-  shape.lineTo(x, y + r);
-  shape.quadraticCurveTo(x, y, x + r, y);
   return shape;
 }
 
@@ -252,17 +251,26 @@ export default function CommanderCard3D({
   variant = "roll",
   className = "commander-3d",
   onReady,
+  showBack = false,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const readyCallback = useRef(onReady);
+  const showBackRef = useRef(showBack);
+  /** Shows the wanted face straight away, for a still card. */
+  const showFace = useRef<(() => void) | null>(null);
   useEffect(() => {
     readyCallback.current = onReady;
+    showBackRef.current = showBack;
   });
+  useEffect(() => {
+    showFace.current?.();
+  }, [showBack]);
   const [webgl] = useState(hasWebGL);
   const label = commander
     ? `${playerName}'s commander: ${commander.name}`
     : `${playerName} has no commander`;
   const imageUrl = commander?.imageUrl ?? null;
+  const backImageUrl = variant === "zoom" ? commander?.backImageUrl ?? null : null;
 
   useEffect(() => {
     const element = host.current;
@@ -413,6 +421,18 @@ export default function CommanderCard3D({
     scene.add(card);
 
     let frontTexture: Texture | null = null;
+    let backFaceTexture: Texture | null = null;
+    /** The face on the card now, and the turn that brings the wanted one round. */
+    let shownBack = false;
+    let turn: { start: number; toBack: boolean } | null = null;
+    const putFace = (back: boolean) => {
+      const texture = back ? backFaceTexture : frontTexture;
+      if (!texture) return false;
+      shownBack = back;
+      frontMaterial.map = texture;
+      frontMaterial.needsUpdate = true;
+      return true;
+    };
     let loadedAt: number | null = null;
     const startedAt = performance.now();
     let disposed = false;
@@ -442,6 +462,18 @@ export default function CommanderCard3D({
         if (isStill) render();
       });
     }
+    if (backImageUrl) {
+      new TextureLoader().load(backImageUrl, (texture) => {
+        if (disposed) return texture.dispose();
+        texture.colorSpace = SRGBColorSpace;
+        texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        backFaceTexture = texture;
+        if (isStill && showBackRef.current && putFace(true)) render();
+      });
+    }
+    showFace.current = () => {
+      if (isStill && putFace(showBackRef.current)) render();
+    };
 
     const resize = () => {
       // Layout size, not the on-screen box: the enlarged card is rotated and scaled while it animates.
@@ -487,7 +519,16 @@ export default function CommanderCard3D({
             : easeOutBack(
                 Math.min(1, Math.max(0, (now - flipStart) / FLIP_MS)),
               );
-        card.rotation.y = Math.PI * (1 - flip) + Math.sin(t * speed[0]) * 0.22 * sway;
+        const wantBack = showBackRef.current && backFaceTexture !== null;
+        if (!turn && wantBack !== shownBack && loadedAt !== null) turn = { start: now, toBack: wantBack };
+        let spin = 0;
+        if (turn) {
+          const progress = Math.min(1, (now - turn.start) / TURN_MS);
+          spin = Math.PI * 2 * easeInOut(progress);
+          if (progress >= 0.5 && shownBack !== turn.toBack) putFace(turn.toBack);
+          if (progress === 1) turn = null;
+        }
+        card.rotation.y = Math.PI * (1 - flip) + spin + Math.sin(t * speed[0]) * 0.22 * sway;
         card.rotation.x = (-0.12 + Math.sin(t * speed[1]) * 0.07) * sway;
         card.rotation.z = Math.sin(t * speed[2]) * 0.02 * sway;
         card.position.y = Math.sin(t * speed[3]) * 0.015 * sway;
@@ -522,17 +563,19 @@ export default function CommanderCard3D({
         disposable.dispose();
       }
       frontTexture?.dispose();
+      backFaceTexture?.dispose();
+      showFace.current = null;
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [webgl, imageUrl, delay, still, variant]);
+  }, [webgl, imageUrl, backImageUrl, delay, still, variant]);
 
   return (
     <div className={className} ref={host} role="img" aria-label={label}>
       {!webgl &&
         (imageUrl ? (
-          <img src={imageUrl} alt="" />
+          <img src={(showBack && backImageUrl) || imageUrl} alt="" />
         ) : (
           <div className="commander-3d-back" />
         ))}
