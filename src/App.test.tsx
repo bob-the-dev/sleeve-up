@@ -14,6 +14,8 @@ import { CARD_H, CARD_W, SLEEVE_H, SLEEVE_W, sleeveSlip } from './sleeve'
 import { demos, demoVariants, withDemoCommanders } from './demos'
 import { backgroundPairs, partnerPairs } from './demoCards'
 import { CommanderZoom } from './CommanderZoom'
+import { prominentColors } from './colorSuggestions'
+import { paletteStyle } from './palettes'
 
 afterEach(() => {
   cleanup()
@@ -780,6 +782,7 @@ const card = (id: string, set: string, released: string, extra: object = {}) => 
   set_name: set === 'khm' ? 'Kaldheim' : 'Secret Lair Drop',
   collector_number: '168',
   released_at: released,
+  color_identity: ['G'],
   card_faces: [
     { name: 'Esika, God of the Tree', image_uris: { normal: `${id}-front.jpg`, art_crop: `${id}-art.jpg` } },
     { name: 'The Prismatic Bridge', image_uris: { normal: `${id}-back.jpg`, art_crop: `${id}-back-art.jpg` } },
@@ -843,6 +846,60 @@ it('picks a commander from Scryfall by its front face, with another version, and
   await user.click(within(recent).getByRole('button', { name: /Esika, God of the Tree/ }))
   expect(screen.getByRole('img', { name: 'Esika, God of the Tree (Secret Lair Drop)' })).toBeInTheDocument()
   expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('changes a commander and tile color during the game, suggesting colors from the color identity', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ data: [card('khm', 'khm', '2021-02-05')] }), { status: 200 })))
+  render(<App />)
+  await startGame(user)
+  await user.click(screen.getByRole('button', { name: 'Game menu' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Change commander' }))
+  const dialog = screen.getByRole('dialog', { name: 'Change commander' })
+  // Searching needs typing, which the in-game input lock would block.
+  expect(document.documentElement).not.toHaveClass('input-locked')
+  expect(within(dialog).getByRole('button', { name: 'Player 3' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(within(dialog).getByRole('button', { name: 'Player 2' }))
+  await user.type(within(dialog).getByLabelText("Search Player 2's commander"), 'esika')
+  await act(() => vi.advanceTimersByTimeAsync(300))
+  await user.click(await within(dialog).findByRole('button', { name: /^Esika, God of the Tree/ }))
+  const colors = within(dialog).getByRole('group', { name: "Player 2's tile color" })
+  expect(within(colors).getByRole('button', { name: 'Pod color' })).toHaveAttribute('aria-pressed', 'true')
+  await user.click(within(colors).getByRole('button', { name: 'Green: Diamine Green' }))
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+  expect(screen.queryByRole('dialog', { name: 'Change commander' })).not.toBeInTheDocument()
+  expect(document.documentElement).toHaveClass('input-locked')
+  expect(screen.getByRole('button', { name: "Show Player 2's commander, Esika, God of the Tree" })).toBeInTheDocument()
+  expect(document.querySelector<HTMLElement>('.game-root')?.style.getPropertyValue('--seat-2')).toBe('#1a7444')
+  expect(loadSavedGame()?.players[1]).toMatchObject({ color: '#1a7444', commanders: [{ name: 'Esika, God of the Tree', colorIdentity: ['G'] }] })
+  // Nothing changed for the player whose menu was used, and the change is not an undoable game action.
+  expect(loadSavedGame()?.players[2]).toMatchObject({ color: null, commanders: [] })
+  expect(screen.getByRole('button', { name: /^Undo/ })).toBeDisabled()
+})
+
+it('only changes commanders in game outside the damage menu, and only accepts hex tile colors', () => {
+  const esika = toCommander(card('khm', 'khm', '2021-02-05'))!
+  const game: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  expect(gameReducer(game, { type: 'change-commanders', player: 1, commanders: [esika] }).players[1].commanders).toEqual([esika])
+  const damaging = gameReducer(game, { type: 'open-damage', source: 0 })
+  expect(gameReducer(damaging, { type: 'change-commanders', player: 1, commanders: [esika] })).toBe(damaging)
+  expect(gameReducer(newGame(), { type: 'change-commanders', player: 1, commanders: [esika] }).players[1].commanders).toEqual([])
+  expect(gameReducer(game, { type: 'set-player-color', player: 1, color: 'red' })).toBe(game)
+  const colored = gameReducer(game, { type: 'set-player-color', player: 1, color: '#1a7444' })
+  expect(paletteStyle(colored.palette, colored.players.map((player) => player.color))).toMatchObject({ '--seat-1': '#e31f26', '--seat-2': '#1a7444', '--seat-ink-2': 'var(--white)' })
+})
+
+it('picks vivid, distinct prominent colors from art over dark and muddy tones', () => {
+  const pixels = (color: number[], count: number) => Array.from({ length: count }, () => [...color, 255]).flat()
+  const art = new Uint8ClampedArray([
+    ...pixels([20, 20, 20], 500),
+    ...pixels([30, 90, 200], 300),
+    ...pixels([32, 92, 198], 100),
+    ...pixels([220, 40, 30], 200),
+  ])
+  expect(prominentColors(art, 2)).toEqual(['#1e5ac8', '#dc281e'])
 })
 
 it('changes life by 1 on a tap and by 10 per half second while held', async () => {

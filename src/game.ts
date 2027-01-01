@@ -1,5 +1,5 @@
 import { isBackground, type Commander } from './scryfall'
-import { defaultPalette, isPalette } from './palettes'
+import { defaultPalette, isHexColor, isPalette } from './palettes'
 
 export type Player = {
   id: number
@@ -7,6 +7,8 @@ export type Player = {
   life: number
   /** The command zone: none, one, or two (partners, a background, a Doctor and companion). The first is in front. */
   commanders: Commander[]
+  /** The player's own tile color, overriding the pod palette; null uses the palette's color for their seat. */
+  color: string | null
 }
 
 /** Taps on the same player within this many milliseconds of the previous tap form one life change. */
@@ -118,6 +120,9 @@ export type GameAction =
   | { type: 'set-names'; names: string[] }
   | { type: 'set-commanders'; commanders: Commander[][] }
   | { type: 'swap-commanders'; player: number }
+  /** Replaces one player's command zone during the game, e.g. after switching decks. */
+  | { type: 'change-commanders'; player: number; commanders: Commander[] }
+  | { type: 'set-player-color'; player: number; color: string | null }
   | { type: 'confirm-bracket'; bracket: number }
   | { type: 'confirm-rule-zero'; damageTracking?: boolean }
   | { type: 'roll'; rolls: number[] }
@@ -142,6 +147,7 @@ export function newGame(): GameState {
       name: `Player ${id + 1}`,
       life: 40,
       commanders: [],
+      color: null,
     })),
     activePlayer: null,
     startingPlayer: null,
@@ -297,6 +303,14 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       if (!player || player.commanders.length < 2 || state.damage) return state
       return { ...state, players: state.players.map((current) => (current === player ? { ...current, commanders: [...current.commanders].reverse() } : current)) }
     }
+    case 'change-commanders': {
+      // Like swapping, not while the damage menu has fixed which commander deals damage.
+      if (state.phase !== 'game' || state.damage || !state.players[action.player] || action.commanders.length > 2) return state
+      return { ...state, players: state.players.map((player) => (player.id === action.player ? { ...player, commanders: action.commanders } : player)) }
+    }
+    case 'set-player-color':
+      if ((state.phase !== 'commanders' && state.phase !== 'game') || !state.players[action.player] || (action.color !== null && !isHexColor(action.color))) return state
+      return { ...state, players: state.players.map((player) => (player.id === action.player ? { ...player, color: action.color } : player)) }
     case 'end-game':
       if (state.phase !== 'game' || state.damage) return state
       return { ...state, phase: 'ended' }

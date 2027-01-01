@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { brackets } from './brackets'
 import { loadCommanderHistory, saveCommanderHistory } from './commanderHistory'
+import { CommanderChange } from './CommanderChange'
 import { CommanderPicker } from './CommanderPicker'
 import { CommanderZoom } from './CommanderZoom'
 import { GameMenu } from './GameMenu'
@@ -13,8 +14,9 @@ import {
 import { clickedControlLabel, copyDebugLog, downloadDebugLog, installDebugConsole, logDebugEvent } from './debugLog'
 import { loadSavedGame, saveGame } from './savedGame'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
-import { palettes, paletteStyle } from './palettes'
+import { paletteColor, palettes, paletteStyle, seatColors } from './palettes'
 import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander } from './scryfall'
+import { TileColorPicker } from './TileColorPicker'
 import { useGameInputLock } from './useGameInputLock'
 import type { DemoFrame } from './demos'
 
@@ -124,7 +126,10 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [slabs, setSlabs] = useState(false)
   const [revealed, setRevealed] = useState(0)
   const [scramble, setScramble] = useState<number[]>([])
-  useGameInputLock(!demoFrame && (game.phase === 'roll' || game.phase === 'game'))
+  // The seat whose menu opened the commander change dialog, while it is open.
+  const [changingSeat, setChangingSeat] = useState<number | null>(null)
+  // The dialog needs typing and scrolling, which the lock blocks.
+  useGameInputLock(!demoFrame && changingSeat === null && (game.phase === 'roll' || game.phase === 'game'))
 
   useEffect(() => {
     const current = Date.now()
@@ -137,22 +142,25 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     return () => clearTimeout(timer)
   }, [game.log, game.players, now])
 
-  // Commanders saved before partners were supported have no pairing info yet; look it up so a partner step can follow.
-  const unknownPairings = game.phase === 'commanders' && commanderSlot === 0 && commanders[commanderSeat]?.[0]?.pairings === undefined ? (commanders[commanderSeat]?.[0] ?? null) : null
+  // Commanders remembered before partners or colors were supported lack pairing info and color identity; look them up so a
+  // partner step can follow and colors can be suggested.
+  const incompleteCommander = game.phase === 'commanders'
+    ? (commanders[commanderSeat] ?? []).find((commander) => commander.pairings === undefined || commander.colorIdentity === undefined) ?? null
+    : null
   useEffect(() => {
-    if (!unknownPairings) return
+    if (!incompleteCommander) return
     const controller = new AbortController()
-    fetchCommander(unknownPairings.id, controller.signal)
+    fetchCommander(incompleteCommander.id, controller.signal)
       .then((card) => {
         if (!card) return
-        const pairings = card.pairings ?? []
+        const update = { pairings: card.pairings ?? [], colorIdentity: card.colorIdentity ?? [] }
         setCommanders((current) =>
-          current.map((zone) => zone.map((commander) => (commander.oracleId === unknownPairings.oracleId ? { ...commander, pairings } : commander))),
+          current.map((zone) => zone.map((commander) => (commander.oracleId === incompleteCommander.oracleId ? { ...commander, ...update } : commander))),
         )
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [unknownPairings])
+  }, [incompleteCommander])
 
   // Scramble every unrevealed d20, then reveal the results one seat at a time.
   useEffect(() => {
@@ -384,7 +392,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
         : ''
 
   return (
-    <div className="game-root" style={paletteStyle(game.palette)}>
+    <div className="game-root" style={paletteStyle(game.palette, game.players.map((player) => player.color))}>
       <div className="game-stage">
       <main className="game-screen" inert={inSetup}>
         <header className="game-side game-side-start">
@@ -393,7 +401,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
         </header>
         <section className={slabs ? 'board has-slabs' : 'board'} aria-label="Life totals">
           <Suspense fallback={null}>
-            <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={String(game.palette)} still={reduceMotion} onActive={setSlabs} />
+            <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} onActive={setSlabs} />
           </Suspense>
           {game.players.map(renderPlayer)}
           {damageSource && (
@@ -443,6 +451,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 onEndGame={() => dispatch({ type: 'end-game' })}
                 playerName={activePlayer.name}
                 canScoop={!elimination(game, activePlayer.id)}
+                onChangeCommander={() => setChangingSeat(activePlayer.id)}
                 onScoop={() => {
                   setTurnControl('pass')
                   dispatch({ type: 'scoop', at: new Date().toISOString() })
@@ -533,6 +542,25 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       )}
       </div>
 
+      {inGame && !demoFrame && changingSeat !== null && (
+        <CommanderChange
+          players={game.players}
+          palette={game.palette}
+          initialSeat={changingSeat}
+          history={commanderHistory}
+          onClose={() => setChangingSeat(null)}
+          onSave={(seat, zone, color) => {
+            const player = game.players[seat]
+            if (zone.map((commander) => commander.id).join() !== player.commanders.map((commander) => commander.id).join()) {
+              dispatch({ type: 'change-commanders', player: seat, commanders: zone })
+              saveCommanderHistory([zone])
+              setCommanderHistory(loadCommanderHistory())
+            }
+            if (color !== player.color) dispatch({ type: 'set-player-color', player: seat, color })
+            setChangingSeat(null)
+          }}
+        />
+      )}
       {inSetup && (
         <div className="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
           <div className="setup-panel">
@@ -640,6 +668,13 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     setCommandZone(commander ? [commander, ...(second && canPair(commander, second) ? [second] : [])] : [])
                   }}
                   onPickZone={setCommandZone}
+                />
+                <TileColorPicker
+                  playerName={commanderPlayer.name}
+                  value={commanderPlayer.color}
+                  podColor={paletteColor(game.palette, commanderSeat)}
+                  commanders={commandZone}
+                  onChange={(color) => dispatch({ type: 'set-player-color', player: commanderSeat, color })}
                 />
                 <button className="primary-button" type="submit">
                   {canHaveSecond && firstCommander
@@ -814,7 +849,7 @@ function GameSummary({ game, onNewGame }: { game: GameState; onNewGame: () => vo
   const winner = survivors.length === 1 ? survivors[0].id : null
 
   return (
-    <main className="summary-screen" style={paletteStyle(game.palette)}>
+    <main className="summary-screen" style={paletteStyle(game.palette, game.players.map((player) => player.color))}>
       <header className="game-header">
         <div>
           <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>

@@ -1,13 +1,13 @@
 import { logDebugEvent } from './debugLog'
 import { DAMAGE_KINDS, newGame, type GameState } from './game'
-import { isPalette } from './palettes'
+import { isHexColor, isPalette } from './palettes'
 
 const STORAGE_KEY = 'sleeve-up:game'
 /**
  * Bump whenever `GameState` (or anything in it) changes shape or meaning, so games saved by an older version of the
  * app are discarded instead of resumed with data the current game can't handle.
  */
-export const SAVE_VERSION = 4
+export const SAVE_VERSION = 5
 
 type Check = (value: unknown) => boolean
 
@@ -40,6 +40,7 @@ const isCommander = isShape({
   imageUrl: isString,
   artUrl: isString,
   pairings: (value) => value === undefined || isArrayOf(isPairing)(value),
+  colorIdentity: (value) => value === undefined || isArrayOf((color) => ['W', 'U', 'B', 'R', 'G'].includes(color as string))(value),
 })
 const isDamageAmounts = isShape(Object.fromEntries(DAMAGE_KINDS.map((kind) => [kind, isCount])))
 
@@ -81,7 +82,7 @@ function isCompatibleGame(value: unknown): value is GameState {
       players.length === seats &&
       players.every(
         (player, id) =>
-          isShape({ name: isString, life: isNumber, commanders: isArrayOf(isCommander) })(player) &&
+          isShape({ name: isString, life: isNumber, commanders: isArrayOf(isCommander), color: isNullable(isHexColor) })(player) &&
           (player as { id: unknown }).id === id &&
           (player as { commanders: unknown[] }).commanders.length <= 2,
       ),

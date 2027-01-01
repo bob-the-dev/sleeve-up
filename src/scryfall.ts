@@ -16,6 +16,8 @@ export type Commander = {
   artUrl: string
   /** How this card can share the command zone with a second commander (missing on entries saved before pairings existed). */
   pairings?: Pairing[]
+  /** The card's color identity as WUBRG letters (missing on entries saved before colors were suggested). */
+  colorIdentity?: string[]
 }
 
 /** The abilities that let two cards share the command zone. */
@@ -42,6 +44,7 @@ type ScryfallCard = {
   set_name: string
   collector_number: string
   released_at: string
+  color_identity?: string[]
   image_uris?: ImageUris
   card_faces?: { name: string; oracle_id?: string; type_line?: string; oracle_text?: string; image_uris?: ImageUris }[]
 }
@@ -126,6 +129,7 @@ export function toCommander(card: ScryfallCard): Commander | null {
     imageUrl: images.normal,
     artUrl: images.art_crop ?? images.normal,
     pairings: pairingsOf(card),
+    ...(card.color_identity && { colorIdentity: card.color_identity }),
   }
 }
 

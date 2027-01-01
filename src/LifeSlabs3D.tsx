@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AmbientLight,
   CanvasTexture,
+  ClampToEdgeWrapping,
   Color,
   DirectionalLight,
   ExtrudeGeometry,
@@ -52,6 +53,15 @@ const AMBIENT = Math.PI - KEY * KEY_DIRECTION.z
 const BLEED = 96
 /** How often to rebuild after losing the WebGL context, so two canvases can't keep evicting each other forever. */
 const MAX_REBUILDS = 3
+/** The active player's shimmer: a soft light band sweeps across the slab (ms), then rests before the next pass. */
+const SHIMMER_SWEEP = 3200
+const SHIMMER_REST = 2200
+const SHIMMER_GLOW = new Color(0xffffff).multiplyScalar(0.16)
+/** Half the band's width and its slant, as fractions of the slab's width. */
+const SHIMMER_HALF = 0.3
+const SHIMMER_SLANT = 0.125
+/** The texture is stretched this much across the slab, for a band wider than fits in the texture itself. */
+const SHIMMER_STRETCH = 1.4
 const STIFFNESS = 260
 const DAMPING = 11
 
@@ -134,6 +144,34 @@ function grainTextures() {
   const bumpMap = new CanvasTexture(bump)
   for (const texture of [map, bumpMap]) texture.wrapS = texture.wrapT = RepeatWrapping
   return { map, bumpMap }
+}
+
+/** A soft diagonal band of light on black, used as an emissive map and slid across the slab with its offset. */
+function shimmerTexture() {
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, size, size)
+  // Slanted by shifting the band's center with height, staying clear of the left and right edges (which clamp).
+  for (let y = 0; y < size; y++) {
+    const center = size * (0.5 + (y / size - 0.5) * 2 * SHIMMER_SLANT)
+    const half = size * SHIMMER_HALF
+    const gradient = ctx.createLinearGradient(center - half, 0, center + half, 0)
+    // A bell-like falloff, so the band has no visible edges.
+    for (let i = 0; i <= 8; i++) {
+      const value = Math.round(255 * Math.exp(-(((i / 8) * 2 - 1) ** 2) * 4) * (1 - ((i / 8) * 2 - 1) ** 8))
+      gradient.addColorStop(i / 8, `rgb(${value} ${value} ${value})`)
+    }
+    ctx.fillStyle = gradient
+    ctx.fillRect(center - half, y, half * 2, 1)
+  }
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  texture.wrapS = texture.wrapT = ClampToEdgeWrapping
+  texture.repeat.x = 1 / SHIMMER_STRETCH
+  return texture
 }
 
 type Spring = { value: number; velocity: number }
@@ -236,6 +274,9 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
     scene.add(floor)
 
     const { map, bumpMap } = grainTextures()
+    const shimmer = shimmerTexture()
+    let shimmerSeat = -1
+    let shimmerStart = 0
     const slabs: (Slab | null)[] = []
     const cards = () => {
       const found: HTMLElement[] = []
@@ -380,6 +421,36 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
           slab.dim = still ? dimTarget : Math.abs(dimTarget - slab.dim) < 0.01 ? dimTarget : slab.dim + (dimTarget - slab.dim) * Math.min(1, dt * 10)
           dirty = true
         }
+        // The active player's slab carries the shimmer; it restarts from the left whenever the turn passes.
+        const shines = !still && card.classList.contains('active')
+        if (shines && shimmerSeat !== seat) {
+          shimmerSeat = seat
+          shimmerStart = now
+        }
+        const material = slab.mesh.material
+        if (shines && material.emissiveMap !== shimmer) {
+          material.emissiveMap = shimmer
+          material.emissive.copy(SHIMMER_GLOW)
+          material.needsUpdate = true
+        } else if (!shines && material.emissiveMap) {
+          material.emissiveMap = null
+          material.emissive.setScalar(0)
+          material.needsUpdate = true
+          dirty = true
+        }
+        if (shines) {
+          const t = (now - shimmerStart) % (SHIMMER_SWEEP + SHIMMER_REST)
+          // The band's center (in slab UV) runs, sine-eased, from fully off the left (walls included) to fully off
+          // the right, and rests there; only redraw while it moves (and once as it leaves).
+          const reach = (SHIMMER_HALF + SHIMMER_SLANT) * SHIMMER_STRETCH + 0.15
+          const p = t < SHIMMER_SWEEP ? t / SHIMMER_SWEEP : 1
+          const eased = (1 - Math.cos(Math.PI * p)) / 2
+          const x = 0.5 - (-reach + (1 + 2 * reach) * eased) / SHIMMER_STRETCH
+          if (shimmer.offset.x !== x) {
+            shimmer.offset.x = x
+            dirty = true
+          }
+        }
         slab.mesh.material.color.copy(slab.base).convertLinearToSRGB().lerp(DIM_COLOR, slab.dim * DIM_AMOUNT).convertSRGBToLinear()
       })
       if (!dirty) return
@@ -406,6 +477,7 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
       floor.geometry.dispose()
       floor.material.dispose()
       map.dispose()
+      shimmer.dispose()
       bumpMap.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
