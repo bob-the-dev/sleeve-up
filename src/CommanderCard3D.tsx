@@ -51,6 +51,8 @@ const FIT = { roll: [1.04, 1.06], peek: [1.02, 1.02], zoom: [1.06, 1.12] } as co
 const SWAY = { roll: 0.25, peek: 0, zoom: 0.35 } as const;
 
 const CORNER = 3.2 / 88;
+/** The sleeve's corners are only just rounded (1 mm), well outside the card's. */
+const SLEEVE_CORNER = 1 / 88;
 const THICKNESS = 0.012;
 /** Gap between the card and each sleeve layer. */
 const SLEEVE_GAP = 0.003;
@@ -296,7 +298,7 @@ export default function CommanderCard3D({
     scene.add(light, new AmbientLight(0xffffff, Math.PI - KEY * KEY_POSITION.clone().normalize().z));
 
     const shape = roundedRect(CARD_W, CARD_H, CORNER);
-    const sleeveShape = roundedRect(SLEEVE_W, SLEEVE_H, 0);
+    const sleeveShape = roundedRect(SLEEVE_W, SLEEVE_H, SLEEVE_CORNER);
     const backTexture = cardBackTexture();
     const frontMaterial = new MeshStandardMaterial({
       color: 0x111314,

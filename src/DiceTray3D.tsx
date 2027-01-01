@@ -49,6 +49,10 @@ const STEP = 1 / 120;
 const MAX_THROW = 2.5;
 /** A revealed die is picked up and placed in its slot over this long, while the slot slides into place (ms). */
 const PLACE_MS = 550;
+/** Once the dice come to rest, the rolled numbers light up over this long (ms). */
+const GLOW_MS = 600;
+/** How brightly a losing die's number still glows. */
+const DIMMED_GLOW = 0.2;
 const GRAVITY = 90;
 const CEILING = 4;
 /** The canvas bleeds this far past the board (see `.dice-tray canvas`), so dice in the air or against its edges aren't cut off (px). */
@@ -198,7 +202,7 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
     const shadowMap = shadowTexture();
     const shadowGeometry = new PlaneGeometry(2.4, 2.4);
     const dice = seatColors.map((dieColors, seat) => {
-      const { material, dispose } = d20Material(dieColors);
+      const { material, dispose, setGlow } = d20Material(dieColors, results[seat]);
       const mesh = new Mesh(geometry, material);
       const shadowMaterial = new MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
       const shadow = new Mesh(shadowGeometry, shadowMaterial);
@@ -206,10 +210,17 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       scene.add(shadow, mesh);
       const face = faces[values.indexOf(results[seat])];
       const up = startSeats[seat]?.up ?? new Vector3(0, 1, 0);
-      return { mesh, material, dispose, shadow, shadowMaterial, face, rest: restingOn(face, up) };
+      return { mesh, material, dispose, setGlow, shadow, shadowMaterial, face, rest: restingOn(face, up) };
     });
     const full = { envMapIntensity: dice[0]?.material.envMapIntensity ?? 1, clearcoat: dice[0]?.material.clearcoat ?? 0 };
+    // How far the numbers have lit up (0–1), and which dice lost the roll.
+    let glowing = still ? 1 : 0;
+    let losers: readonly boolean[] = [];
+    const glow = () => dice.forEach((die, seat) => die.setGlow(glowing * (losers[seat] ? DIMMED_GLOW : 1)));
+    glow();
     dim.current = (dimmed) => {
+      losers = dimmed;
+      glow();
       dice.forEach((die, seat) => {
         // The reflections and clear coat are dimmed too, or the metallic die would still shine.
         const light = dimmed[seat] ? 0.35 : 1;
@@ -326,6 +337,10 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       if (!reported && elapsed >= throwEnd) {
         reported = true;
         settled.current(order);
+      }
+      if (elapsed >= throwEnd && glowing < 1) {
+        glowing = easeInOut(Math.min(1, (elapsed - throwEnd) / GLOW_MS));
+        glow();
       }
       const slots = seats();
       let placed = 0;

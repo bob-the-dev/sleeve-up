@@ -154,6 +154,18 @@ function engravingTexture() {
   return texture;
 }
 
+/** A wide, soft blur of the numbers: the halo around a glowing number. */
+function haloTexture() {
+  const canvas = atlasCanvas();
+  const context = canvas.getContext("2d")!;
+  context.filter = `blur(${0.03 * CELL}px)`;
+  context.fillStyle = "#ffffff";
+  drawNumbers(context);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = NoColorSpace;
+  return texture;
+}
+
 /** A soft studio to reflect: a dark room with a wide bright window and a few smaller lights, as an equirectangular map. */
 export function studioTexture() {
   const canvas = document.createElement("canvas");
@@ -181,14 +193,26 @@ export function studioTexture() {
 
 const MAX_BLOTS = 3;
 
-/** Blots the die body with up to three extra colors using 3D noise on the die's own surface, and paints the numbers black. */
-function blotShader(material: MeshPhysicalMaterial, base: Color, blots: Color[]) {
+/** The glow of the rolled number: warm gold, like the app's yellow. */
+const GLOW_COLOR = new Color("#ffc94a");
+
+type Glow = { value: number; amount: { value: number }; halo: CanvasTexture };
+
+/**
+ * Blots the die body with up to three extra colors using 3D noise on the die's own surface, and paints the numbers
+ * black. The number `glow.value` glows (grooves and a soft halo) as strongly as `glow.amount`.
+ */
+function blotShader(material: MeshPhysicalMaterial, base: Color, blots: Color[], glow: Glow) {
   const padded = [...blots, ...Array(MAX_BLOTS).fill(base)].slice(0, MAX_BLOTS);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       dieBase: { value: base },
       dieBlots: { value: padded },
       dieBlotCount: { value: Math.min(blots.length, MAX_BLOTS) },
+      dieGlowValue: { value: glow.value },
+      dieGlow: glow.amount,
+      dieGlowColor: { value: GLOW_COLOR },
+      dieHalo: { value: glow.halo },
     });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vDiePosition;")
@@ -201,6 +225,10 @@ varying vec3 vDiePosition;
 uniform vec3 dieBase;
 uniform vec3 dieBlots[${MAX_BLOTS}];
 uniform int dieBlotCount;
+uniform float dieGlowValue;
+uniform float dieGlow;
+uniform vec3 dieGlowColor;
+uniform sampler2D dieHalo;
 float dieHash(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
   p *= 17.0;
@@ -232,6 +260,18 @@ for (int i = 0; i < ${MAX_BLOTS}; i++) {
 }
 float dieEngraved = texture2D(map, vMapUv).r;
 diffuseColor.rgb *= mix(dieColor, vec3(0.015), dieEngraved);`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+// Each value has its own atlas cell: only the rolled number's cell glows.
+float dieCellValue = floor((1.0 - vMapUv.y) * ${ROWS}.0) * ${COLUMNS}.0 + floor(vMapUv.x * ${COLUMNS}.0) + 1.0;
+if (dieGlow > 0.0 && abs(dieCellValue - dieGlowValue) < 0.5) {
+  float dieHaloLight = texture2D(dieHalo, vMapUv).r;
+  // Squared, so the halo hugs the grooves and fades out softly instead of lighting a patch.
+  float dieLit = dieEngraved * 2.4 + dieHaloLight * dieHaloLight * 0.3;
+  totalEmissiveRadiance += dieGlowColor * dieGlow * dieLit;
+}`,
       );
   };
   material.customProgramCacheKey = () => `d20-blots-${Math.min(blots.length, MAX_BLOTS)}`;
@@ -251,12 +291,14 @@ export function shadowTexture() {
 
 /**
  * The die's material: the first color is the body, any others are blotted through it like a swirl die. Metallic with a
- * light clear coat; the numbers are black and etched in.
+ * light clear coat; the numbers are black and etched in. `setGlow` lights up the number `glowValue` (0 is off, 1 full).
  */
-export function d20Material(colors: readonly string[]) {
+export function d20Material(colors: readonly string[], glowValue = 0) {
   const [base, ...blots] = colors.map((hex) => new Color(hex));
   const surface = surfaceTexture();
   const engraving = engravingTexture();
+  const halo = haloTexture();
+  const amount = { value: 0 };
   const material = new MeshPhysicalMaterial({
     map: surface,
     roughness: 1,
@@ -269,13 +311,17 @@ export function d20Material(colors: readonly string[]) {
     clearcoatRoughness: 0.15,
     envMapIntensity: 1.6,
   });
-  blotShader(material, base, blots);
+  blotShader(material, base, blots, { value: glowValue, amount, halo });
+  const setGlow = (glow: number) => {
+    amount.value = glow;
+  };
   const dispose = () => {
     material.dispose();
     surface.dispose();
     engraving.dispose();
+    halo.dispose();
   };
-  return { material, dispose };
+  return { material, dispose, setGlow };
 }
 
 /** The flat icosahedron as unique corners and outward (counter-clockwise) faces, for collision shapes. */
