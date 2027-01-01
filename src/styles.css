@@ -121,6 +121,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .undo.demo-undo { border-color: var(--yellow); color: var(--yellow); box-shadow: 0 0 0 .2rem var(--yellow); opacity: 1; }
 /* Damage menu. The sword opens it with this player as the source; it sits centered on the area's bottom edge, above the life zones. */
 .damage-open { position: absolute; z-index: 2; bottom: .35rem; left: 50%; transform: translateX(-50%); width: 2.25rem; height: 2.25rem; padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
+/* Non-active tiles: the centered total reaches close to the bottom, so the sword moves under the ± zone on the board-center side
+   (away from the commander peek in the outer corner). */
+.player-1:not(.active) .damage-open, .player-3:not(.active) .damage-open { left: 12.5%; }
+.player-2:not(.active) .damage-open, .player-4:not(.active) .damage-open { left: 87.5%; }
 .damage-open svg, .damage-close svg, .player-out svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* While open, the X replaces the sword at the center of the board, filled with the source's seat color. */
 .damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 3rem; height: 3rem; padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
@@ -176,13 +180,14 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .game-menu-list button { padding: .6rem .75rem; border: 0; border-radius: 4px; background: transparent; color: var(--white); font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; text-align: left; white-space: nowrap; }
 .game-menu-list button:hover, .game-menu-list button:focus-visible { background: rgb(255 255 255 / .08); }
 /* The running change of an open life change (see LIFE_CHANGE_WINDOW), in Roboto so it reads apart from the total. */
-/* Raised 15% of the tile's height above its center (a relative top % resolves against the full-height .player-body). */
-.life-value { position: relative; top: -15%; }
+/* Blinker's digit ink sits .046em below the line box's middle; lift it so the digits are visually centered. */
+.life-value { position: relative; }
+.life-value > .life-total { position: relative; top: -.046em; }
 .undo-toast-region { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .undo-toast { max-width: 60%; margin: 0; padding: .6rem 1.1rem; border-radius: 999px; background: rgb(17 19 20 / .92); color: var(--white); box-shadow: 0 .3rem 1.2rem rgb(0 0 0 / .5); font-size: .9rem; font-weight: 700; text-align: center; animation: undo-toast 2.5s ease-out both; }
 @keyframes undo-toast { 0% { opacity: 0; transform: scale(.92); } 8%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
-/* Beside the digits, centered on their ink (Blinker's digits sit a little below the line box's middle). */
-.life-delta { position: absolute; top: 55%; left: 100%; transform: translateY(-50%); margin-left: .3rem; font-family: Roboto, system-ui, sans-serif; font-size: 1rem; font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Beside the digits, centered on their ink (the total is lifted so its ink is centered). */
+.life-delta { position: absolute; top: 50%; left: 100%; transform: translateY(-50%); margin-left: .3rem; font-family: Roboto, system-ui, sans-serif; font-size: 1rem; font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .round-counter { text-align: center; margin: .3rem 0 0; }
 
 @media (hover: hover) and (pointer: fine) {
