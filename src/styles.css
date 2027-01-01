@@ -36,7 +36,6 @@ button { cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
 button:disabled { cursor: not-allowed; opacity: .48; }
 
-.rotate-prompt { display: none; }
 .wordmark { font-weight: 700; font-size: .9rem; letter-spacing: .14em; white-space: nowrap; }
 .wordmark span { color: var(--yellow); }
 .primary-button { width: 100%; min-height: 3.5rem; border: 0; border-radius: 3px; background: var(--yellow); color: var(--black); font-weight: 700; font-size: .82rem; padding: 1rem 1.25rem; display: flex; justify-content: space-between; align-items: center; }
@@ -56,31 +55,35 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* Cards are at most 2:1 (twice the cell height, (100cqh - gap) / 2); the active card shrinks to a square. Cards are pinned toward the board center so only the width animates. */
 .player-card { width: min(100%, calc(100cqh - .5rem)); min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; border: 2px solid transparent; padding: .25rem; transition: width .45s cubic-bezier(.2, .8, .2, 1); }
 .player-card.active { width: min(100%, calc((100cqh - .5rem) / 2)); }
-.player-card { --on-card: var(--white); }
-.player-1 { grid-area: 1 / 1; justify-self: end; background: var(--red); }
-.player-2 { grid-area: 1 / 2; justify-self: start; background: var(--yellow); --on-card: var(--black); }
-.player-3 { grid-area: 2 / 2; justify-self: start; background: var(--blue); }
-.player-4 { grid-area: 2 / 1; justify-self: end; background: var(--violet); }
+.game-root { display: contents; }
+.player-1 { grid-area: 1 / 1; justify-self: end; background: var(--seat-1); --on-card: var(--seat-ink-1); }
+.player-2 { grid-area: 1 / 2; justify-self: start; background: var(--seat-2); --on-card: var(--seat-ink-2); }
+.player-3 { grid-area: 2 / 2; justify-self: start; background: var(--seat-3); --on-card: var(--seat-ink-3); }
+.player-4 { grid-area: 2 / 1; justify-self: end; background: var(--seat-4); --on-card: var(--seat-ink-4); }
 .player-1, .player-2 { transform: rotate(180deg); }
 .player-body { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
 /* Borderless tap zones over the card: 25% per side normally, 50% per side (the whole square) for the active player. */
-.life-zone { position: absolute; z-index: 1; top: 0; bottom: 0; width: 25%; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; }
+.life-zone { position: absolute; z-index: 1; top: 0; bottom: 0; width: 25%; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--white); opacity: .9; }
+.life-zone .life-icon { filter: drop-shadow(0 1px 2px rgb(17 19 20 / .8)); }
 /* The player's name (and commander below it), small at the top of the area, on the side furthest from the board center:
    top-right from the player's point of view for seats 1 and 3, top-left for seats 2 and 4. */
-.player-label { position: absolute; top: .35rem; left: .5rem; max-width: calc(100% - 1rem); display: flex; flex-direction: column; gap: .05rem; color: rgb(255 255 255 / .7); pointer-events: none; }
+.player-label { position: absolute; top: .35rem; left: .5rem; max-width: calc(100% - 1rem); display: flex; flex-direction: column; gap: .05rem; color: var(--white); text-shadow: 0 1px 2px rgb(17 19 20 / .8); pointer-events: none; }
 .player-1 .player-label, .player-3 .player-label { left: auto; right: .5rem; align-items: flex-end; text-align: right; }
 .player-name, .player-commander { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-name { font-size: .7rem; font-weight: 500; letter-spacing: .02em; }
-.player-commander { font-size: .58rem; color: rgb(255 255 255 / .55); }
+.player-commander { font-size: .58rem; }
 .life-icon { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 .life-zone-minus { left: 0; }
 .life-zone-plus { right: 0; }
-.player-card.active .life-zone { width: 50%; align-items: flex-end; padding-bottom: .25rem; }
+.player-card.active .life-zone { width: 50%; align-items: flex-end; padding-bottom: .7875rem; }
 .life-zone:hover { background: rgb(255 255 255 / .08); }
 /* Same size on every card (based on the board, not the card); fits three digits in the active square. */
 /* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
-.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: "BBH Bartle", Georgia, serif; font-size: calc((100cqh - .5rem) / 2 * .25); line-height: 1; white-space: nowrap; }
+.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: calc((100cqh - .5rem) / 2 * .25); line-height: 1; white-space: nowrap; }
 .pass-zone { width: max(0px, calc(100% - (100cqh - .5rem) / 2 - .5rem)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem; animation: pass-in .45s ease-out both; }
+/* The controls sit against the active square (seats 1 and 2 are rotated, so their local start/end are mirrored). */
+.pass-zone.seat-1, .pass-zone.seat-3 { align-items: flex-start; }
+.pass-zone.seat-2, .pass-zone.seat-4 { align-items: flex-end; }
 .pass-zone.seat-1 { grid-area: 1 / 1; justify-self: start; transform: rotate(180deg); }
 .pass-zone.seat-2 { grid-area: 1 / 2; justify-self: end; transform: rotate(180deg); }
 .pass-zone.seat-3 { grid-area: 2 / 2; justify-self: end; }
@@ -103,10 +106,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* While open, the X replaces the sword at the center of the board, filled with the source's seat color. */
 .damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 3rem; height: 3rem; padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
 .damage-close svg { width: 1.375rem; height: 1.375rem; stroke-width: 2.75; }
-.damage-close.seat-1 { background: var(--red); }
-.damage-close.seat-2 { background: var(--yellow); color: var(--black); }
-.damage-close.seat-3 { background: var(--blue); }
-.damage-close.seat-4 { background: var(--violet); }
+.damage-close.seat-1 { background: var(--seat-1); color: var(--seat-ink-1); }
+.damage-close.seat-2 { background: var(--seat-2); color: var(--seat-ink-2); }
+.damage-close.seat-3 { background: var(--seat-3); color: var(--seat-ink-3); }
+.damage-close.seat-4 { background: var(--seat-4); color: var(--seat-ink-4); }
 .player-card.damage-source { border-color: var(--white); }
 /* Tracker columns (A commander, B combat, C non-combat, D poison; only C and D off turn) fill the area below the name; a thin life strip runs underneath. */
 .damage-trackers { position: absolute; inset: 1.35rem .15rem .15rem; display: grid; grid-template: minmax(0, 1fr) auto / repeat(var(--kinds, 4), minmax(0, 1fr)); gap: .25rem; }
@@ -118,8 +121,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .tracker-step { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; display: flex; align-items: center; justify-content: center; }
 .tracker-step:hover { background: rgb(255 255 255 / .08); }
 .tracker-step .life-icon { width: 1rem; height: 1rem; }
-.tracker-value { display: flex; flex-direction: column; align-items: center; gap: .1rem; color: var(--white); line-height: 1; pointer-events: none; }
-.tracker-value > span:last-child { font-family: "BBH Bartle", Georgia, serif; font-size: 1.35rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-variant-numeric: tabular-nums; }
+.tracker-value { display: flex; flex-direction: column; align-items: center; gap: .1rem; color: var(--white); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 .25rem; }
+.tracker-count { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: 1.15rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-variant-numeric: tabular-nums; }
 .tracker-icon { width: 1rem; height: 1rem; border-radius: 50%; border: 1px solid currentColor; display: flex; align-items: center; justify-content: center; font-size: .55rem; font-weight: 700; opacity: .8; }
 .damage-life { grid-column: 1 / -1; padding: .1rem 0; border-radius: 4px; background: rgb(17 19 20 / .3); color: var(--white); font-size: .62rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 /* Eliminated players dim like roll losers and show a skull with the reason on their bottom edge; ± still work for corrections. */
@@ -137,25 +140,29 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .game-menu-list button:hover, .game-menu-list button:focus-visible { background: rgb(255 255 255 / .08); }
 /* The running change of an open life change (see LIFE_CHANGE_WINDOW), in Roboto so it reads apart from the total. */
 .life-value { position: relative; }
+.undo-toast-region { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.undo-toast { max-width: 60%; margin: 0; padding: .6rem 1.1rem; border-radius: 999px; background: rgb(17 19 20 / .92); color: var(--white); box-shadow: 0 .3rem 1.2rem rgb(0 0 0 / .5); font-size: .9rem; font-weight: 700; text-align: center; animation: undo-toast 2.5s ease-out both; }
+@keyframes undo-toast { 0% { opacity: 0; transform: scale(.92); } 8%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 .life-delta { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: .2rem; font-family: Roboto, system-ui, sans-serif; font-size: 1rem; font-weight: 700; line-height: 1; color: var(--on-card); opacity: .85; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .round-counter { text-align: center; margin: .3rem 0 0; }
 
-@media (orientation: portrait) and (hover: none), (orientation: portrait) and (pointer: coarse) {
-  :root { font-size: calc(100vw / 23.4375); }
-  .game-screen, .summary-screen, .setup-modal { display: none; }
-  .rotate-prompt { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 2rem; }
-  .rotate-prompt > span { font-size: 3rem; color: var(--yellow); }
-  .rotate-prompt h1 { font-size: 2.5rem; margin: 1rem 0; }
-  .rotate-prompt p { max-width: 20rem; color: var(--gray); line-height: 1.6; }
-}
-
 @media (hover: hover) and (pointer: fine) {
   :root { --frame-w: min(100vw, 216.6667dvh); --frame-h: calc(var(--frame-w) * 9 / 19.5); }
-  #root { min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: var(--gray); }
-  .app-frame { width: var(--frame-w); overflow: auto; box-shadow: 0 20px 70px rgb(0 0 0 / .35); }
+  /* The pinstripe background fills the whole window, and the game's frame blends into it without a seam. */
+  #root { min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: var(--app-bg); }
+  .app-frame { width: var(--frame-w); overflow: auto; }
+  .app-frame:has(.game-screen) { overflow: visible; }
+  .game-screen, .summary-screen { background: transparent; }
 }
 
 .app-frame { position: relative; height: var(--frame-h); }
+.game-stage { position: relative; height: 100%; }
+@media (orientation: portrait) {
+  :root:has(.app-frame) { --frame-w: 100dvh; --frame-h: 100vw; }
+  .app-frame { width: 100vw; height: 100dvh; }
+  .game-stage { width: 100dvh; height: 100vw; transform-origin: top left; transform: translateX(100vw) rotate(90deg); }
+  .app-frame .summary-content { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+}
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* Pregame: a minimal full-screen modal over the (inert) board. */
@@ -167,6 +174,12 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .setup-step { font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--gray); }
 .setup-panel h1 { font-size: 1.65rem; font-weight: 500; letter-spacing: -.03em; line-height: 1.1; margin: 0 0 .7rem; }
 .setup-text { color: var(--gray); font-size: .9rem; line-height: 1.5; min-height: 3em; margin: .7rem 0 .9rem; }
+.palette-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem; border: 0; margin: 0 0 .7rem; padding: 0; }
+.palette-option { display: grid; gap: .2rem; padding: .3rem; border: 1px solid var(--line); border-radius: 4px; color: var(--gray); font-size: .65rem; cursor: pointer; }
+.palette-option:has(input:checked) { border-color: var(--yellow); color: var(--white); }
+.palette-option:has(input:focus-visible) { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.palette-swatches { display: flex; height: 1.5rem; }
+.palette-swatches span { flex: 1; }
 .bracket-toggles { display: grid; grid-template-columns: repeat(5, 1fr); gap: .5rem; border: 0; margin: 0; padding: 0; }
 .bracket-toggle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; min-height: 3.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--gray); cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
 .bracket-toggle:hover { border-color: var(--gray); }
@@ -184,10 +197,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .name-field input { width: 100%; min-height: 3rem; padding: .5rem .75rem; border: 1px solid var(--line); border-left: 6px solid var(--seat); border-radius: 6px; background: var(--surface); color: var(--white); font-size: 1rem; }
 .name-field input::placeholder { color: var(--gray); opacity: .6; }
 .name-field input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
-.name-field.seat-1 { --seat: var(--red); }
-.name-field.seat-2 { --seat: var(--yellow); }
-.name-field.seat-3 { --seat: var(--blue); }
-.name-field.seat-4 { --seat: var(--violet); }
+.name-field.seat-1 { --seat: var(--seat-1); }
+.name-field.seat-2 { --seat: var(--seat-2); }
+.name-field.seat-3 { --seat: var(--seat-3); }
+.name-field.seat-4 { --seat: var(--seat-4); }
 .setup-error { color: var(--cream); }
 /* An on/off switch drawn from a native checkbox (role="switch"). */
 .setup-switch { display: flex; align-items: center; gap: .75rem; margin-bottom: .9rem; cursor: pointer; }
@@ -208,10 +221,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-search input { width: 100%; min-height: 2.5rem; padding: .5rem .75rem; border: 1px solid var(--line); border-left: 6px solid var(--seat); border-radius: 6px; background: var(--surface); color: var(--white); font-size: 1rem; }
 .commander-search input::placeholder { color: var(--gray); opacity: .6; }
 .commander-search input:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
-.commander-picker.seat-1 { --seat: var(--red); }
-.commander-picker.seat-2 { --seat: var(--yellow); }
-.commander-picker.seat-3 { --seat: var(--blue); }
-.commander-picker.seat-4 { --seat: var(--violet); }
+.commander-picker.seat-1 { --seat: var(--seat-1); }
+.commander-picker.seat-2 { --seat: var(--seat-2); }
+.commander-picker.seat-3 { --seat: var(--seat-3); }
+.commander-picker.seat-4 { --seat: var(--seat-4); }
 .commander-list-title { display: flex; justify-content: space-between; align-items: center; gap: .5rem; font-size: .62rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gray); }
 .commander-list-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commander-list { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: .25rem; list-style: none; margin: 0; padding: 0; }
@@ -244,6 +257,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .roll-reveal.revealed .commander-3d { left: 100%; transform: translate(-100%, -50%); }
 .commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; }
 .commander-3d canvas { display: block; position: absolute; inset: 0; }
+/* A partner or background fans out behind the first card. */
+.commander-3d.second { z-index: 0; transform: translate(-50%, -50%) translateX(-22%) rotate(-9deg); }
+.roll-reveal.revealed .commander-3d.second { transform: translate(-100%, -50%) translateX(-22%) rotate(-9deg); }
 .commander-3d img, .commander-3d-back { position: absolute; inset: 5% auto 5% 50%; height: 90%; aspect-ratio: 63 / 88; transform: translateX(-50%); border-radius: 5.3% / 3.8%; object-fit: cover; }
 .commander-3d-back { background: var(--app-bg); border: .15rem solid var(--yellow); }
 .roll-value { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; }
@@ -254,44 +270,70 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* Let the oversized commander cards float over the gaps, header and neighbouring areas during the roll. */
 .player-card:has(.roll-reveal) { overflow: visible; }
 .roll-loser .roll-value, .roll-loser .player-label { opacity: .45; transition: opacity .3s; }
-.roll-start { position: absolute; z-index: 2; top: 50%; left: 50%; width: 5.5rem; height: 5.5rem; transform: translate(-50%, -50%); border: 3px solid var(--black); border-radius: 50%; background: var(--yellow); color: var(--black); font-size: .85rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; box-shadow: 0 8px 30px rgb(17 19 20 / .5); animation: start-in .35s ease-out both; }
+.roll-start { position: absolute; z-index: 2; top: 50%; left: 50%; width: 2.75rem; height: 2.75rem; padding: 0; transform: translate(-50%, -50%); border: 2px solid var(--black); border-radius: 50%; background: var(--yellow); color: var(--black); display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 30px rgb(17 19 20 / .5); animation: start-in .35s ease-out both; }
+.roll-start svg { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .roll-start:hover { background: var(--cream); }
 @keyframes start-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.6); } }
 
 /* In game, each commander card peeks in from the screen corner nearest its seat, half off screen and above everything but the edge text. */
-.game-screen { position: relative; overflow: hidden; container-type: size; }
+/* Not clipped: on screens larger than the frame, the corner cards show in full around it. */
+.game-screen { position: relative; container-type: size; }
 .game-side { position: relative; z-index: 3; }
 .commander-peek {
   --peek-h: 40cqh; --peek-out: calc(var(--peek-h) * -.5);
   position: absolute; z-index: 2; height: var(--peek-h); width: calc(var(--peek-h) * 63 / 88 * 1.02);
   padding: 0; border: 0; background: none;
+  transition: top .35s ease-out, bottom .35s ease-out, opacity .35s ease-out;
 }
+/* The cards never cover controls: the active player's card tucks further into its corner (clear of Pass, Undo and ☰),
+   and all cards slide off screen (and fade, since nothing clips them on larger screens) while the damage menu is open. */
+.commander-peek.peek-active { --peek-out: calc(var(--peek-h) * -.68); }
+.commander-peek.peek-away { --peek-out: calc(var(--peek-h) * -1.25); opacity: 0; pointer-events: none; }
 .commander-peek.seat-1 { top: var(--peek-out); left: .75rem; }
 .commander-peek.seat-2 { top: var(--peek-out); right: .75rem; }
 .commander-peek.seat-3 { bottom: var(--peek-out); right: .75rem; }
 .commander-peek.seat-4 { bottom: var(--peek-out); left: .75rem; }
 .commander-peek-card, .commander-zoom-card { position: absolute; inset: 0; pointer-events: none; }
 .commander-peek-card canvas, .commander-zoom-card canvas { display: block; }
+.commander-peek-card { z-index: 1; }
+/* The second card peeks out on the side facing the middle of the table. */
+.commander-peek-card.second { z-index: 0; }
+.commander-peek-card.second.fan-right { transform: translateX(-30%) rotate(-10deg); }
+.commander-peek-card.second.fan-left { transform: translateX(30%) rotate(10deg); }
+.commander-zoom-box.shifted { left: calc(50% - 22cqh); }
+.commander-swap { position: absolute; top: 50%; left: calc(50% + 72cqh); z-index: 1; width: 3rem; height: 3rem; margin-top: -1.5rem; border: 0; border-radius: 50%; background: var(--yellow); color: var(--black); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
+.commander-swap svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.commander-swap:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
+.commander-zoom-slot { position: absolute; inset: 0; z-index: 1; transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
+.commander-zoom-slot.back { z-index: 0; cursor: pointer; transform: translate(-3%, -20%) rotate(-7deg) scale(.94); }
 .commander-peek-card img, .commander-zoom-card img { width: 100%; height: 100%; border-radius: 5.3% / 3.8%; object-fit: contain; }
 /* The enlarged card: sideways and (nearly) full height in the middle of the screen; tap anywhere to close. */
-.commander-zoom { position: absolute; inset: 0; z-index: 5; container-type: size; overflow: hidden; cursor: pointer; }
-.commander-zoom-backdrop { position: absolute; inset: 0; background: rgb(17 19 20 / .8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: pass-in .3s ease-out both; }
+.commander-zoom { position: absolute; inset: 0; z-index: 5; container-type: size; cursor: pointer; }
+/* Sized by the frame, but the backdrop reaches past it to cover the whole window (and the corner cards) on larger screens. */
+.commander-zoom-backdrop { position: absolute; inset: -100vmax; background: rgb(17 19 20 / .8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: pass-in .3s ease-out both; }
 .commander-zoom-box { position: absolute; top: 50%; left: 50%; width: 100cqh; height: calc(100cqh / (63 / 88) * 1.06 / 1.12); }
 
 
 .summary-screen { background: var(--app-bg); color: var(--white); height: 100%; display: flex; flex-direction: column; padding: .75rem 1rem; }
 .summary-content { flex: 1; display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1.3fr); grid-template-rows: minmax(0, 1fr); gap: 1.5rem; padding: .5rem .4rem; min-height: 0; }
 .summary-content h1 { font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--yellow); margin: 0 0 .75rem; }
+.final-totals { overflow: auto; min-height: 0; }
 .final-totals ul, .play-by-play ol { list-style: none; margin: 0; padding: 0; }
 .final-totals ul { display: grid; gap: .4rem; margin-bottom: .8rem; }
 .seat-chip { border-radius: 6px; padding: .35rem .7rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem; color: var(--white); font-size: .75rem; }
 .seat-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.seat-chip strong { color: var(--white); font-family: "BBH Bartle", Georgia, serif; font-weight: 400; font-size: 1.25rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); }
-.seat-chip.seat-1, .seat-dot.seat-1 { background: var(--red); }
-.seat-chip.seat-2, .seat-dot.seat-2 { background: var(--yellow); }
-.seat-chip.seat-2 { color: var(--black); }
-.seat-chip.seat-3, .seat-dot.seat-3 { background: var(--blue); }
-.seat-chip.seat-4, .seat-dot.seat-4 { background: var(--violet); }
+.seat-chip strong { color: var(--white); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: 1.25rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); }
+.seat-chip.seat-1, .seat-dot.seat-1 { background: var(--seat-1); }
+.seat-chip.seat-2, .seat-dot.seat-2 { background: var(--seat-2); }
+.seat-chip.seat-3, .seat-dot.seat-3 { background: var(--seat-3); }
+.seat-chip.seat-4, .seat-dot.seat-4 { background: var(--seat-4); }
+.seat-chip.seat-1 { color: var(--seat-ink-1); }
+.seat-chip.seat-2 { color: var(--seat-ink-2); }
+.seat-chip.seat-3 { color: var(--seat-ink-3); }
+.seat-chip.seat-4 { color: var(--seat-ink-4); }
+.seat-chip.lost { background: var(--gray); color: var(--black); }
+.seat-chip.lost strong { color: var(--black); text-shadow: none; }
+.result-label { flex-basis: 100%; font-size: .6rem; font-weight: 700; }
 .damage-stats { flex-basis: 100%; font-size: .6rem; opacity: .85; }
 .play-by-play { overflow: auto; min-height: 0; }
 .play-by-play h2 { font-size: .7rem; font-weight: 500; color: var(--gray); margin: .9rem 0 .35rem; border-bottom: 1px solid var(--line); padding-bottom: .25rem; }
@@ -301,9 +343,58 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .log-life { color: var(--gray); font-variant-numeric: tabular-nums; }
 .log-entry time { color: var(--gray); font-size: .68rem; font-variant-numeric: tabular-nums; }
 .empty-log { color: var(--gray); font-size: .85rem; }
+.debug-download { display: block; margin: .6rem auto 0; padding: .4rem .6rem; border: 0; background: transparent; color: var(--gray); font-size: .68rem; text-decoration: underline; cursor: pointer; }
+.debug-download:hover, .debug-download:focus-visible { color: var(--white); }
 .raw-log { margin-top: 1rem; font-size: .75rem; color: var(--gray); }
 .raw-log summary { cursor: pointer; }
 .raw-log pre { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: .6rem; overflow: auto; max-height: 12rem; font-size: .68rem; }
+
+/* The public home page scrolls independently of the fixed game canvas. */
+html:has(.landing-page), html:has(.landing-page) body { height: auto; min-height: 100%; overflow: auto; overscroll-behavior: auto; }
+html:has(.landing-page) { font-size: 16px; }
+html:has(.landing-page) #root { position: static; min-height: 100vh; display: block; }
+.landing-page { max-width: 90rem; margin: auto; padding: 0 clamp(1.25rem, 5vw, 5rem); color: var(--white); }
+.landing-header { min-height: 5.5rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); }
+.landing-wordmark { color: var(--white); font-size: 1rem; font-weight: 700; letter-spacing: .13em; text-decoration: none; white-space: nowrap; }
+.landing-wordmark span { color: var(--yellow); }
+.landing-header > span, .landing-eyebrow, .illustration-caption { color: var(--gray); font-size: .65rem; font-weight: 700; letter-spacing: .16em; }
+.landing-hero { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: clamp(2rem, 6vw, 6rem); padding: clamp(4rem, 9vw, 8rem) 0; }
+.landing-copy { max-width: 39rem; }
+.landing-eyebrow { color: var(--yellow); margin: 0 0 1.25rem; }
+.landing-copy h1 { font-size: clamp(3rem, 6.5vw, 6rem); line-height: .96; letter-spacing: -.06em; margin: 0; }
+.landing-copy > p:not(.landing-eyebrow) { max-width: 30rem; color: var(--gray); font-size: clamp(1rem, 1.5vw, 1.2rem); line-height: 1.6; margin: 1.5rem 0 2rem; }
+.landing-play { display: inline-flex; align-items: center; justify-content: space-between; gap: 3rem; padding: 1.15rem 1.3rem; background: var(--yellow); color: var(--black); font-weight: 700; text-decoration: none; border-radius: 3px; }
+.landing-play:hover { background: var(--cream); }
+.landing-play:focus-visible, .landing-wordmark:focus-visible { outline: 3px solid var(--white); outline-offset: 4px; }
+.landing-illustration { position: relative; min-height: 25rem; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
+.illustration-card { position: absolute; width: min(32%, 10rem); aspect-ratio: 63 / 88; border: 1px solid rgb(255 255 255 / .3); background: var(--black); box-shadow: 0 1rem 2rem rgb(0 0 0 / .25); }
+.illustration-card::before { content: ""; position: absolute; inset: .6rem; border: 1px solid var(--line); }
+.card-one { transform: translate(-55%, 3%) rotate(-18deg); }
+.card-two { transform: translate(55%, 3%) rotate(18deg); }
+.card-three { display: grid; place-items: center; transform: translateY(-5%); color: var(--yellow); font-size: 4rem; }
+.illustration-caption { position: absolute; bottom: 1.2rem; text-align: center; }
+.landing-demo { padding: clamp(3rem, 6vw, 6rem) 0; border-top: 1px solid var(--line); text-align: center; }
+.landing-demo-heading { max-width: 58rem; margin: 0 auto 2.5rem; display: flex; align-items: end; justify-content: space-between; gap: 2rem; text-align: left; }
+.landing-demo-heading .landing-eyebrow { margin-bottom: .75rem; }
+.landing-demo-heading h2 { margin: 0; font-size: clamp(2rem, 4vw, 3.5rem); line-height: 1; letter-spacing: -.04em; }
+.landing-demo-heading > p { max-width: 15rem; color: var(--gray); line-height: 1.5; margin: 0; }
+.demo-phone { width: min(100%, 58rem); margin: 0 auto; padding: clamp(.35rem, 1vw, .7rem); border: 2px solid var(--cream); border-radius: clamp(1.5rem, 4vw, 3rem); background: #f99d1b; box-shadow: 0 1.25rem 4rem rgb(0 0 0 / .45), inset 0 0 0 2px rgb(17 19 20 / .35); }
+.demo-phone-screen { position: relative; aspect-ratio: 19.5 / 9; overflow: hidden; border: clamp(.3rem, .8vw, .6rem) solid var(--black); border-radius: clamp(1.1rem, 3vw, 2.35rem); background: var(--app-bg); }
+.demo-phone-island { position: absolute; z-index: 1; left: .55rem; top: 50%; width: .75rem; height: 3.5rem; transform: translateY(-50%); border-radius: 1rem; background: var(--black); }
+.demo-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .55rem; padding: 1rem; color: var(--gray); font-size: clamp(.75rem, 1.5vw, 1rem); }
+.demo-placeholder strong { color: var(--white); font-size: clamp(1.1rem, 2vw, 1.5rem); }
+.demo-play-symbol { display: grid; place-items: center; width: 3rem; height: 3rem; margin-bottom: .4rem; border: 1px solid var(--yellow); border-radius: 50%; color: var(--yellow); }
+.demo-fullscreen { margin-top: 2rem; padding: .9rem 1.1rem; border: 1px solid var(--gray); border-radius: 3px; background: transparent; color: var(--white); font-weight: 700; }
+.demo-fullscreen span { margin-left: 1.25rem; }
+.demo-unavailable { color: var(--gray); font-size: .8rem; }
+.landing-footer { display: flex; justify-content: space-between; gap: 1rem; padding: 2rem 0; border-top: 1px solid var(--line); color: var(--gray); font-size: .75rem; }
+@media (max-width: 700px) {
+  .landing-hero { grid-template-columns: 1fr; }
+  .landing-illustration { min-height: 20rem; }
+  .landing-demo-heading { display: block; }
+  .landing-demo-heading > p { margin-top: 1rem; }
+  .landing-footer { flex-direction: column; }
+}
 
 /* Set by useGameInputLock while the life counter is shown: no zoom, scroll, overscroll, selection or callouts. */
 html.input-locked, html.input-locked body { overflow: hidden; overscroll-behavior: none; }
@@ -313,7 +404,10 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
   .player-card { transition: none; }
   .pass-zone, .roll-start, .damage-close { animation: none; }
   .roll-value, .commander-3d { transition: none; }
-  .commander-zoom-backdrop { animation: none; }
+  .commander-zoom-backdrop, .commander-swap { animation: none; }
+  .undo-toast { animation: none; }
   .damage-tracker { transition: none; }
+  .commander-peek { transition: none; }
+  .commander-zoom-slot { transition: none; }
   .setup-switch input, .setup-switch input::after { transition: none; }
 }

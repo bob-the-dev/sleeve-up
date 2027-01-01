@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AdditiveBlending,
   AmbientLight,
   CanvasTexture,
+  ClampToEdgeWrapping,
   DirectionalLight,
+  DoubleSide,
   ExtrudeGeometry,
   Group,
   MathUtils,
   Mesh,
   MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
   SRGBColorSpace,
@@ -19,6 +23,7 @@ import {
   WebGLRenderer,
 } from "three";
 import type { Commander } from "./scryfall";
+import { CARD_H, CARD_W, SLEEVE_H, SLEEVE_W, sleeveSlip } from "./sleeve";
 
 type Props = {
   playerName: string;
@@ -43,11 +48,11 @@ const FIT = { roll: [1.15, 1.3], peek: [1.02, 1.02], zoom: [1.06, 1.12] } as con
 /** Sway amplitude per variant (the peek never moves). */
 const SWAY = { roll: 1, peek: 0, zoom: 0.35 } as const;
 
-// A Magic card is 63 × 88 mm with ~3 mm corners (drawn at 3.2 mm so the light corner pixels of Scryfall scans never show); the card is 1 unit tall.
-const CARD_H = 1;
-const CARD_W = 63 / 88;
 const CORNER = 3.2 / 88;
 const THICKNESS = 0.012;
+/** Gap between the card and each sleeve layer. */
+const SLEEVE_GAP = 0.003;
+const SLEEVE_DEPTH = THICKNESS + 2 * SLEEVE_GAP;
 const FLIP_MS = 900;
 const FOV = 30;
 
@@ -57,36 +62,43 @@ const hasWebGL = () => {
   return Boolean(canvas.getContext("webgl2") ?? canvas.getContext("webgl"));
 };
 
-function cardShape() {
-  const x = -CARD_W / 2,
-    y = -CARD_H / 2,
-    r = CORNER;
+function roundedRect(w: number, h: number, r: number) {
+  const x = -w / 2,
+    y = -h / 2;
   const shape = new Shape();
+  if (r === 0) {
+    // Sleeves have square corners.
+    shape.moveTo(x, y);
+    shape.lineTo(x + w, y);
+    shape.lineTo(x + w, y + h);
+    shape.lineTo(x, y + h);
+    shape.lineTo(x, y);
+    return shape;
+  }
   shape.moveTo(x + r, y);
-  shape.lineTo(x + CARD_W - r, y);
-  shape.quadraticCurveTo(x + CARD_W, y, x + CARD_W, y + r);
-  shape.lineTo(x + CARD_W, y + CARD_H - r);
-  shape.quadraticCurveTo(x + CARD_W, y + CARD_H, x + CARD_W - r, y + CARD_H);
-  shape.lineTo(x + r, y + CARD_H);
-  shape.quadraticCurveTo(x, y + CARD_H, x, y + CARD_H - r);
+  shape.lineTo(x + w - r, y);
+  shape.quadraticCurveTo(x + w, y, x + w, y + r);
+  shape.lineTo(x + w, y + h - r);
+  shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  shape.lineTo(x + r, y + h);
+  shape.quadraticCurveTo(x, y + h, x, y + h - r);
   shape.lineTo(x, y + r);
   shape.quadraticCurveTo(x, y, x + r, y);
   return shape;
 }
 
-/** A flat card face whose UVs span the whole card. */
-function faceGeometry(shape: Shape) {
+/** A flat face whose UVs span the whole w × h rectangle. */
+function faceGeometry(shape: Shape, w: number, h: number) {
   const geometry = new ShapeGeometry(shape, 12);
   const position = geometry.getAttribute("position");
   const uv = geometry.getAttribute("uv");
   for (let i = 0; i < uv.count; i++) {
-    const u = (position.getX(i) + CARD_W / 2) / CARD_W;
-    uv.setXY(i, u, (position.getY(i) + CARD_H / 2) / CARD_H);
+    uv.setXY(i, (position.getX(i) + w / 2) / w, (position.getY(i) + h / 2) / h);
   }
   return geometry;
 }
 
-/** The Sleeve Up card back: the app's black with thin diagonal lines, a yellow frame and the wordmark. */
+/** The Sleeve Up sleeve back: the app's black with thin diagonal lines, a yellow frame and the wordmark. */
 function cardBackTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = 504;
@@ -122,11 +134,111 @@ function cardBackTexture() {
   return texture;
 }
 
+/**
+ * A soft diagonal band of light on black: the sleeve's reflection, slid across it as the card tilts.
+ * Added on top of the sleeve, and used as the mask that makes the scuffs glint where the light is.
+ */
+function sheenTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  const gradient = ctx.createLinearGradient(0, 256, 256, 0);
+  gradient.addColorStop(0, "rgb(0,0,0)");
+  gradient.addColorStop(0.36, "rgb(10,10,10)");
+  gradient.addColorStop(0.5, "rgb(255,255,255)");
+  gradient.addColorStop(0.64, "rgb(10,10,10)");
+  gradient.addColorStop(1, "rgb(0,0,0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 256, 256);
+  const texture = new CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
+  // Show half the band at a time so it can slide in from a corner.
+  texture.repeat.set(0.5, 0.5);
+  return texture;
+}
+
+/**
+ * Wear on the sleeve's front, different for every sleeve: fine scratches (denser near the edges,
+ * where shuffling scuffs a sleeve), a few long scuffs and faint smudges. White on transparent.
+ */
+function scuffCanvas() {
+  const canvas = document.createElement("canvas");
+  // High resolution, so the scratches stay hairline thin on the enlarged card.
+  canvas.width = 1024;
+  canvas.height = 1412;
+  const ctx = canvas.getContext("2d")!;
+  const { width, height } = canvas;
+  const rand = (min: number, max: number) => min + Math.random() * (max - min);
+  // Pushes a random coordinate toward the nearest edge.
+  const edgeBiased = (size: number) => {
+    const t = Math.random();
+    const biased = t < 0.5 ? 0.5 * (2 * t) ** 2.2 : 1 - 0.5 * (2 - 2 * t) ** 2.2;
+    return biased * size;
+  };
+  ctx.lineCap = "round";
+  // Scratches mostly follow a couple of directions, like a sleeve sliding in and out of a deck.
+  const directions = [rand(-0.3, 0.3), Math.PI / 2 + rand(-0.3, 0.3), rand(0, Math.PI)];
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() < 0.6 ? edgeBiased(width) : rand(0, width);
+    const y = Math.random() < 0.6 ? edgeBiased(height) : rand(0, height);
+    const angle = directions[i % 3] + rand(-0.15, 0.15);
+    const length = rand(6, 40);
+    ctx.strokeStyle = `rgba(255,255,255,${rand(0.06, 0.22)})`;
+    ctx.lineWidth = rand(0.5, 0.9);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(
+      x + Math.cos(angle) * length * 0.5 + rand(-2, 2),
+      y + Math.sin(angle) * length * 0.5 + rand(-2, 2),
+      x + Math.cos(angle) * length,
+      y + Math.sin(angle) * length,
+    );
+    ctx.stroke();
+  }
+  for (let i = 0; i < 2; i++) {
+    const x = rand(0, width);
+    const y = rand(0, height);
+    const angle = rand(0, Math.PI);
+    const length = rand(160, 420);
+    ctx.strokeStyle = `rgba(255,255,255,${rand(0.05, 0.1)})`;
+    ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + rand(-60, 60), y + rand(-60, 60), x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 2; i++) {
+    const x = rand(0, width);
+    const y = rand(0, height);
+    const radius = rand(60, 160);
+    const smudge = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    smudge.addColorStop(0, "rgba(255,255,255,0.035)");
+    smudge.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = smudge;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+  return canvas;
+}
+
+/** The scuffs as a roughness map: worn spots are rougher, so the sleeve's highlight breaks up on them. */
+function roughnessCanvas(scuffs: HTMLCanvasElement) {
+  const canvas = document.createElement("canvas");
+  canvas.width = scuffs.width;
+  canvas.height = scuffs.height;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "rgb(90,90,90)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(scuffs, 0, 0);
+  return canvas;
+}
+
 const easeOutBack = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
 
 /**
- * A commander card rendered in WebGL: it lies face down, flips face up once its image has loaded,
- * and then sways gently. Players without a commander get the Sleeve Up card back.
+ * A sleeved commander card rendered in WebGL: it lies face down, flips face up once its image has loaded,
+ * and then sways gently. The sleeve has a matte, translucent front that catches soft reflections and an
+ * opaque Sleeve Up back (also all that players without a commander show).
  */
 export default function CommanderCard3D({
   playerName,
@@ -166,23 +278,81 @@ export default function CommanderCard3D({
     light.position.set(1.5, 2, 3);
     scene.add(light);
 
-    const shape = cardShape();
+    const shape = roundedRect(CARD_W, CARD_H, CORNER);
+    const sleeveShape = roundedRect(SLEEVE_W, SLEEVE_H, 0);
     const backTexture = cardBackTexture();
     const frontMaterial = new MeshStandardMaterial({
       color: 0x111314,
       roughness: 0.42,
       metalness: 0.08,
     });
-    const backMaterial = new MeshStandardMaterial({
+    // The card's own back is never seen through the opaque sleeve back.
+    const backMaterial = new MeshStandardMaterial({ color: 0x111314, roughness: 0.8 });
+    // Both sides of the sleeve back show the design: outside when face down, inside as the dark rim around the card.
+    const sleeveBackMaterial = new MeshStandardMaterial({
       map: backTexture,
-      roughness: 0.5,
+      roughness: 0.55,
+      side: DoubleSide,
+    });
+    // Matte: a faint frost with soft specular highlights from the light.
+    const scuffs = scuffCanvas();
+    const scuffTexture = new CanvasTexture(scuffs);
+    scuffTexture.colorSpace = SRGBColorSpace;
+    const roughnessTexture = new CanvasTexture(roughnessCanvas(scuffs));
+    const sleeveFrontMaterial = new MeshPhysicalMaterial({
+      roughnessMap: roughnessTexture,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.07,
+      roughness: 0.45,
+      metalness: 0,
+      clearcoat: 0.3,
+      clearcoatRoughness: 0.55,
+      depthWrite: false,
+    });
+    const sheen = sheenTexture();
+    const sheenMaterial = new MeshBasicMaterial({
+      map: sheen,
+      transparent: true,
+      opacity: 0.12,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    // The scuffs are faintly visible everywhere…
+    const scuffMaterial = new MeshBasicMaterial({
+      map: scuffTexture,
+      transparent: true,
+      opacity: 0.12,
+      depthWrite: false,
+    });
+    // …and light up where the reflection passes over them.
+    const glintMaterial = new MeshBasicMaterial({
+      map: scuffTexture,
+      alphaMap: sheen,
+      transparent: true,
+      opacity: 0.45,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    const sleeveEdgeMaterial = new MeshStandardMaterial({
+      color: 0x16181a,
+      transparent: true,
+      opacity: 0.75,
+      roughness: 0.6,
     });
     const edgeMaterial = new MeshStandardMaterial({
       color: 0x1b1d1e,
       roughness: 0.8,
     });
     const hiddenMaterial = new MeshBasicMaterial({ visible: false });
-    const cardFace = faceGeometry(shape);
+    const cardFace = faceGeometry(shape, CARD_W, CARD_H);
+    const sleeveFace = faceGeometry(sleeveShape, SLEEVE_W, SLEEVE_H);
+    const sleeveEdgeGeometry = new ExtrudeGeometry(sleeveShape, {
+      depth: SLEEVE_DEPTH,
+      bevelEnabled: false,
+      curveSegments: 12,
+    });
+    sleeveEdgeGeometry.translate(0, 0, -SLEEVE_DEPTH / 2);
     const edgeGeometry = new ExtrudeGeometry(shape, {
       depth: THICKNESS,
       bevelEnabled: false,
@@ -191,15 +361,48 @@ export default function CommanderCard3D({
     edgeGeometry.translate(0, 0, -THICKNESS / 2);
 
     const card = new Group();
+    // The card itself, slipped a little inside the sleeve.
+    const body = new Group();
+    const slip = sleeveSlip();
+    body.position.set(slip.x, slip.y, 0);
+    body.rotation.z = slip.angle;
     const front = new Mesh(cardFace, frontMaterial);
     front.position.z = THICKNESS / 2 + 0.0005;
     const back = new Mesh(cardFace, backMaterial);
     back.rotation.y = Math.PI;
     back.position.z = -THICKNESS / 2 - 0.0005;
+    const sleeveFront = new Mesh(sleeveFace, sleeveFrontMaterial);
+    sleeveFront.position.z = SLEEVE_DEPTH / 2 + 0.0005;
+    // Drawn after the card so the card shows through it.
+    sleeveFront.renderOrder = 1;
+    const sleeveBack = new Mesh(sleeveFace, sleeveBackMaterial);
+    sleeveBack.rotation.y = Math.PI;
+    sleeveBack.position.z = -SLEEVE_DEPTH / 2 - 0.0005;
+    const sleeveSheen = new Mesh(sleeveFace, sheenMaterial);
+    sleeveSheen.position.z = SLEEVE_DEPTH / 2 + 0.001;
+    sleeveSheen.renderOrder = 2;
+    const sleeveScuffs = new Mesh(sleeveFace, scuffMaterial);
+    sleeveScuffs.position.z = SLEEVE_DEPTH / 2 + 0.0008;
+    sleeveScuffs.renderOrder = 2;
+    const sleeveGlint = new Mesh(sleeveFace, glintMaterial);
+    sleeveGlint.position.z = SLEEVE_DEPTH / 2 + 0.0012;
+    sleeveGlint.renderOrder = 3;
+    // Slides the reflection with the card's tilt (both in radians, small).
+    const placeSheen = () => {
+      sheen.offset.set(
+        0.25 - card.rotation.y * 0.9,
+        0.25 + card.rotation.x * 0.9,
+      );
+    };
+    body.add(front, back, new Mesh(edgeGeometry, [hiddenMaterial, edgeMaterial]));
     card.add(
-      front,
-      back,
-      new Mesh(edgeGeometry, [hiddenMaterial, edgeMaterial]),
+      body,
+      sleeveScuffs,
+      sleeveSheen,
+      sleeveGlint,
+      sleeveBack,
+      new Mesh(sleeveEdgeGeometry, [hiddenMaterial, sleeveEdgeMaterial]),
+      sleeveFront,
     );
     scene.add(card);
 
@@ -212,6 +415,7 @@ export default function CommanderCard3D({
     const sway = SWAY[variant];
     let ready = false;
     const render = () => {
+      placeSheen();
       renderer.render(scene, camera);
       if (!ready && (!imageUrl || loadedAt !== null)) {
         ready = true;
@@ -243,8 +447,8 @@ export default function CommanderCard3D({
       // Keep the card (plus room to sway) inside the view in both directions.
       const halfView = Math.tan(MathUtils.degToRad(FOV / 2));
       camera.position.z = Math.max(
-        (CARD_H * fitH) / 2 / halfView,
-        (CARD_W * fitW) / 2 / halfView / camera.aspect,
+        (SLEEVE_H * fitH) / 2 / halfView,
+        (SLEEVE_W * fitW) / 2 / halfView / camera.aspect,
       );
       camera.updateProjectionMatrix();
       if (isStill) render();
@@ -292,10 +496,21 @@ export default function CommanderCard3D({
       for (const disposable of [
         cardFace,
         edgeGeometry,
+        sleeveFace,
+        sleeveEdgeGeometry,
         frontMaterial,
         backMaterial,
         edgeMaterial,
         hiddenMaterial,
+        sleeveBackMaterial,
+        sleeveFrontMaterial,
+        sleeveEdgeMaterial,
+        sheenMaterial,
+        scuffMaterial,
+        glintMaterial,
+        scuffTexture,
+        roughnessTexture,
+        sheen,
         backTexture,
       ]) {
         disposable.dispose();

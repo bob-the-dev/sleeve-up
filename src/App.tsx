@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useReducer, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { brackets } from './brackets'
 import { loadCommanderHistory, saveCommanderHistory } from './commanderHistory'
 import { CommanderPicker } from './CommanderPicker'
@@ -6,12 +6,15 @@ import { CommanderZoom } from './CommanderZoom'
 import { GameMenu } from './GameMenu'
 import { LifeButton } from './LifeButton'
 import {
-  availableDamageKinds, DAMAGE_KINDS, damageTaken, elimination, gameReducer, LETHAL_COMMANDER_DAMAGE, LETHAL_POISON, LIFE_CHANGE_WINDOW, MAX_NAME_LENGTH, MISSING_NAME,
+  availableDamageKinds, commanderKey, DAMAGE_KINDS, damageTaken, elimination, eliminationDetails, gameReducer, LETHAL_COMMANDER_DAMAGE, LETHAL_POISON, LIFE_CHANGE_WINDOW, MAX_NAME_LENGTH, MISSING_NAME,
   nameKey, namesError, newGame, nextTurn, openLifeChange, rollD20s,
-  type DamageEvent, type DamageKind, type Elimination, type GameEvent, type GameState, type LifeEvent,
+  type DamageEvent, type DamageKind, type Elimination, type GameAction, type GameEvent, type GameState, type LifeEvent, type ScoopEvent,
 } from './game'
+import { clickedControlLabel, copyDebugLog, downloadDebugLog, installDebugConsole, logDebugEvent } from './debugLog'
+import { loadSavedGame, saveGame } from './savedGame'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
-import type { Commander } from './scryfall'
+import { palettes, paletteStyle } from './palettes'
+import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander } from './scryfall'
 import { useGameInputLock } from './useGameInputLock'
 
 // three.js is only downloaded when the roll starts.
@@ -20,11 +23,6 @@ const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
 function App() {
   return (
     <div className="app-frame">
-      <div className="rotate-prompt" role="status">
-        <span aria-hidden="true">↻</span>
-        <h1>Turn your device.</h1>
-        <p>Sleeve Up is designed for landscape, with two players on each side of the table.</p>
-      </div>
       <Game />
     </div>
   )
@@ -35,6 +33,7 @@ const prefersReducedMotion = () =>
 
 /** Delay before the first roll is revealed, then between reveals (ms). */
 const FIRST_REVEAL = 1000
+const TOAST_DURATION = 2500
 const REVEAL_INTERVAL = 600
 /** Delay before the first commander card flips face up, then between seats (ms). */
 const CARD_FLIP_DELAY = 300
@@ -51,18 +50,36 @@ const defaultNames = (history: NameHistory, count: number) =>
   Array.from({ length: count }, (_, seat) => history.seats[seat] ?? '')
 
 function Game() {
-  const [game, dispatch] = useReducer(gameReducer, undefined, newGame)
+  // A game in progress resumes after a reload or a later visit.
+  const [game, dispatchGame] = useReducer(gameReducer, undefined, () => {
+    const saved = loadSavedGame()
+    if (saved) logDebugEvent({ kind: 'system', label: 'Resumed saved game' }, saved)
+    return saved ?? newGame()
+  })
+  // Every dispatched action also lands in the debug log, with the state it acted on.
+  const dispatch = (action: GameAction) => {
+    logDebugEvent({ kind: 'action', action, ...(action.type === 'undo' && { reverted: describeUndo(game) ?? undefined }) }, game)
+    dispatchGame(action)
+  }
+  const gameRef = useRef(game)
+  useEffect(() => {
+    gameRef.current = game
+  }, [game])
   const [nameHistory, setNameHistory] = useState(loadNameHistory)
+  const [choosingPalette, setChoosingPalette] = useState(() => game.phase === 'players')
   const [names, setNames] = useState(() => defaultNames(nameHistory, game.players.length))
   const [commanderHistory, setCommanderHistory] = useState(loadCommanderHistory)
-  const [commanders, setCommanders] = useState<(Commander | null)[]>(() => game.players.map(() => null))
-  // The seat currently picking a commander; one sub-step per player.
+  const [commanders, setCommanders] = useState<Commander[][]>(() => game.players.map(() => []))
+  // The seat currently picking a commander; one sub-step per player, plus one for a partner or background when it fits.
   const [commanderSeat, setCommanderSeat] = useState(0)
+  const [commanderSlot, setCommanderSlot] = useState<0 | 1>(0)
   const [zoom, setZoom] = useState<{ seat: number; origin: HTMLElement; shown: boolean } | null>(null)
   const [bracket, setBracket] = useState<number | null>(null)
   const [damageTracking, setDamageTracking] = useState(true)
   // The pass zone remounts next to each new active player; keep keyboard focus on the button that moved it.
   const [turnControl, setTurnControl] = useState<'pass' | 'undo' | null>(null)
+  // What the last undo reverted (or another short notice); the id restarts the toast when a new one replaces it.
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null)
   // Re-renders when an open life change's window closes, so its running delta disappears.
   const [now, setNow] = useState(Date.now)
   const [reduceMotion] = useState(prefersReducedMotion)
@@ -81,9 +98,26 @@ function Game() {
     return () => clearTimeout(timer)
   }, [game.log, game.players, now])
 
+  // Commanders saved before partners were supported have no pairing info yet; look it up so a partner step can follow.
+  const unknownPairings = game.phase === 'commanders' && commanderSlot === 0 && commanders[commanderSeat]?.[0]?.pairings === undefined ? (commanders[commanderSeat]?.[0] ?? null) : null
+  useEffect(() => {
+    if (!unknownPairings) return
+    const controller = new AbortController()
+    fetchCommander(unknownPairings.id, controller.signal)
+      .then((card) => {
+        if (!card) return
+        const pairings = card.pairings ?? []
+        setCommanders((current) =>
+          current.map((zone) => zone.map((commander) => (commander.oracleId === unknownPairings.oracleId ? { ...commander, pairings } : commander))),
+        )
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [unknownPairings])
+
   // Scramble every unrevealed d20, then reveal the results one seat at a time.
   useEffect(() => {
-    if (!game.rolls || reduceMotion) return
+    if (!game.rolls || reduceMotion || game.phase !== 'roll') return
     const scrambler = setInterval(() => setScramble(rollD20s(game.players.length)), 70)
     const reveals = game.rolls.map((_, index, rolls) =>
       setTimeout(() => {
@@ -95,11 +129,33 @@ function Game() {
       clearInterval(scrambler)
       reveals.forEach(clearTimeout)
     }
-  }, [game.rolls, game.players.length, reduceMotion])
+  }, [game.rolls, game.phase, game.players.length, reduceMotion])
+
+  useEffect(() => saveGame(game), [game])
+
+  // Record every press on a control, before and during the game, for debugging.
+  useEffect(() => {
+    installDebugConsole()
+    const record = (event: MouseEvent) => {
+      const label = clickedControlLabel(event.target)
+      if (label) logDebugEvent({ kind: 'click', label }, gameRef.current)
+    }
+    document.addEventListener('click', record, true)
+    return () => document.removeEventListener('click', record, true)
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), TOAST_DURATION)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  const showToast = (text: string) => setToast((current) => ({ id: (current?.id ?? 0) + 1, text }))
 
   if (game.phase === 'ended') {
     return <GameSummary game={game} onNewGame={() => {
       setBracket(null)
+      setChoosingPalette(true)
       setDamageTracking(true)
       setTurnControl(null)
       setRevealed(0)
@@ -107,8 +163,9 @@ function Game() {
       setNameHistory(history)
       setNames(defaultNames(history, game.players.length))
       setCommanderHistory(loadCommanderHistory())
-      setCommanders(game.players.map(() => null))
+      setCommanders(game.players.map(() => []))
       setCommanderSeat(0)
+      setCommanderSlot(0)
       dispatch({ type: 'new-game' })
     }} />
   }
@@ -118,9 +175,13 @@ function Game() {
   const nameProblem = namesError(names, game.players.length)
   // A missing name only disables Continue; duplicates and overlong names are explained.
   const showNameProblem = nameProblem !== null && nameProblem !== MISSING_NAME
-  const setupStep = ['players', 'commanders', 'bracket', 'rule-zero'].indexOf(game.phase) + 1
+  const setupStep = choosingPalette ? 1 : ['players', 'commanders', 'bracket', 'rule-zero'].indexOf(game.phase) + 2
   const commanderPlayer = game.players[commanderSeat]
   const nextCommanderPlayer = game.players[commanderSeat + 1]
+  const commandZone = commanders[commanderSeat] ?? []
+  const firstCommander = commandZone[0] as Commander | undefined
+  const canHaveSecond = commanderSlot === 0 && (firstCommander?.pairings?.length ?? 0) > 0
+  const setCommandZone = (zone: Commander[]) => setCommanders((current) => current.map((cards, seat) => (seat === commanderSeat ? zone : cards)))
   const activePlayer = game.activePlayer === null ? null : game.players[game.activePlayer]
   const shownRolls = reduceMotion ? game.players.length : revealed
   const rollDone = game.phase === 'roll' && game.rolls !== null && shownRolls >= game.rolls.length
@@ -135,7 +196,7 @@ function Game() {
     const kinds = availableDamageKinds(game)
     // Commander damage and poison show their running totals; combat and non-combat show this instance.
     const shown: Record<DamageKind, number> = {
-      commander: taken.commander[damage.source],
+      commander: taken.commander[commanderKey(damage.source, damage.commander)] ?? 0,
       combat: damage.dealt[player.id].combat,
       nonCombat: damage.dealt[player.id].nonCombat,
       poison: taken.poison,
@@ -154,7 +215,7 @@ function Game() {
               </LifeButton>
               <span className="tracker-value">
                 <span className="tracker-icon" aria-hidden="true">{damageIcons[kind]}</span>
-                <span aria-label={`${player.name} ${damageLabels[kind]}`}>{shown[kind]}</span>
+                <span className="tracker-count" aria-label={`${player.name} ${damageLabels[kind]}`}>{shown[kind]}</span>
               </span>
               <LifeButton className="tracker-step" label={`Remove ${damageLabels[kind]} from ${player.name}`} direction={-1} holdStep={kind === 'poison' ? 1 : undefined} onAdjust={adjust}>
                 <svg className="life-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
@@ -182,13 +243,14 @@ function Game() {
       dispatch({ type: 'adjust-life', player: player.id, amount, at: at.toISOString() })
     }
     const pending = inGame ? openLifeChange(game.log, player.id, now) : null
+    const relevantCommander = player.commanders.find((commander) => !isBackground(commander))
 
     return (
       <article className={className} key={player.id} aria-label={player.name} aria-current={isActive ? 'true' : undefined}>
         <div className="player-body">
           <span className="player-label" aria-hidden="true">
             <span className="player-name">{player.name}</span>
-            {player.commander && <span className="player-commander">{player.commander.name}</span>}
+            {relevantCommander && <span className="player-commander">{relevantCommander.name}</span>}
           </span>
           {game.phase === 'roll' && game.rolls ? (
             <div className={player.id < shownRolls ? 'roll-reveal revealed' : 'roll-reveal'}>
@@ -199,7 +261,17 @@ function Game() {
                 {isWinner && <span className="roll-label">Goes first</span>}
               </div>
               <Suspense fallback={<div className="commander-3d" />}>
-                <CommanderCard3D playerName={player.name} commander={player.commander} delay={CARD_FLIP_DELAY + player.id * CARD_FLIP_STAGGER} still={reduceMotion} />
+                {player.commanders[1] && (
+                  <CommanderCard3D
+                    key={player.commanders[1].id}
+                    playerName={player.name}
+                    commander={player.commanders[1]}
+                    className="commander-3d second"
+                    delay={CARD_FLIP_DELAY + player.id * CARD_FLIP_STAGGER + CARD_FLIP_STAGGER}
+                    still={reduceMotion}
+                  />
+                )}
+                <CommanderCard3D key={player.commanders[0]?.id} playerName={player.name} commander={player.commanders[0] ?? null} delay={CARD_FLIP_DELAY + player.id * CARD_FLIP_STAGGER} still={reduceMotion} />
               </Suspense>
             </div>
           ) : damage && !damage.out[player.id] ? (
@@ -250,7 +322,8 @@ function Game() {
         : ''
 
   return (
-    <>
+    <div className="game-root" style={paletteStyle(game.palette)}>
+      <div className="game-stage">
       <main className="game-screen" inert={inSetup}>
         <header className="game-side game-side-start">
           <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
@@ -274,6 +347,7 @@ function Game() {
                 className="pass-turn"
                 type="button"
                 aria-label={`Pass turn to ${game.players[nextTurn(game, activePlayer.id).next].name}`}
+                disabled={game.players.every((player) => elimination(game, player.id) !== null)}
                 autoFocus={turnControl === 'pass'}
                 onClick={() => {
                   setTurnControl('pass')
@@ -292,13 +366,29 @@ function Game() {
                 onClick={() => {
                   setTurnControl('undo')
                   setNow(Date.now())
+                  const text = describeUndo(game)
+                  if (text) showToast(text)
                   dispatch({ type: 'undo' })
                 }}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
                 Undo
               </button>
-              <GameMenu onEndGame={() => dispatch({ type: 'end-game' })} />
+              <GameMenu
+                onEndGame={() => dispatch({ type: 'end-game' })}
+                playerName={activePlayer.name}
+                canScoop={!elimination(game, activePlayer.id)}
+                onScoop={() => {
+                  setTurnControl('pass')
+                  dispatch({ type: 'scoop', at: new Date().toISOString() })
+                }}
+                onCopyDebugLog={() => {
+                  copyDebugLog().then(
+                    () => showToast('Debug log copied'),
+                    () => showToast('Could not copy the debug log'),
+                  )
+                }}
+              />
             </div>
           )}
           {rollDone && activePlayer && (
@@ -309,21 +399,31 @@ function Game() {
               autoFocus
               onClick={() => dispatch({ type: 'start-game' })}
             >
-              Start
+              <SwordIcon />
             </button>
           )}
         </section>
-        {inGame && game.players.map((player) => player.commander && (
+        {inGame && game.players.map((player) => player.commanders.length > 0 && (
           <button
             key={player.id}
-            className={`commander-peek seat-${player.id + 1}`}
+            className={`commander-peek seat-${player.id + 1}${damage ? ' peek-away' : player.id === game.activePlayer ? ' peek-active' : ''}`}
             type="button"
-            aria-label={`Show ${player.name}'s commander, ${player.commander.name}`}
+            inert={!!damage}
+            aria-label={`Show ${player.name}'s ${player.commanders.length > 1 ? 'commanders' : 'commander'}, ${player.commanders.map((commander) => commander.name).join(' and ')}`}
             style={{ transform: `rotate(${peekAngle(player.id)}deg)`, visibility: zoom?.seat === player.id && zoom.shown ? 'hidden' : undefined }}
             onClick={(event) => setZoom({ seat: player.id, origin: event.currentTarget, shown: false })}
           >
             <Suspense fallback={null}>
-              <CommanderCard3D playerName={player.name} commander={player.commander} still variant="peek" className="commander-peek-card" />
+              {player.commanders.map((commander, index) => (
+                <CommanderCard3D
+                  key={commander.id}
+                  playerName={player.name}
+                  commander={commander}
+                  still
+                  variant="peek"
+                  className={index === 0 ? 'commander-peek-card' : `commander-peek-card second fan-${peekSide(player.id)}`}
+                />
+              ))}
             </Suspense>
           </button>
         ))}
@@ -331,12 +431,18 @@ function Game() {
           <span className="turn-summary" aria-live="polite">{turnSummary}</span>
           <p className="round-counter" aria-hidden={!inGame}>{inGame ? `Round ${game.round}` : '\u00a0'}</p>
         </footer>
+        {inGame && (
+          <div className="undo-toast-region" role="status">
+            {toast && <p className="undo-toast" key={toast.id}>{toast.text}</p>}
+          </div>
+        )}
       </main>
 
-      {inGame && zoom && game.players[zoom.seat].commander && (
+      {inGame && zoom && game.players[zoom.seat].commanders.length > 0 && (
         <CommanderZoom
           playerName={game.players[zoom.seat].name}
-          commander={game.players[zoom.seat].commander!}
+          commanders={game.players[zoom.seat].commanders}
+          onSwap={() => dispatch({ type: 'swap-commanders', player: zoom.seat })}
           origin={zoom.origin}
           originAngle={peekAngle(zoom.seat)}
           endAngle={zoomAngle(zoom.seat)}
@@ -345,6 +451,7 @@ function Game() {
           onClose={() => setZoom(null)}
         />
       )}
+      </div>
 
       {inSetup && (
         <div className="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">
@@ -352,11 +459,26 @@ function Game() {
             <div className="setup-top">
               <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
               <span className="setup-step">
-                Step {setupStep} of 5{game.phase === 'commanders' && ` · Player ${commanderSeat + 1}/${game.players.length}`}
+                Step {setupStep} of 6{game.phase === 'commanders' && ` · Player ${commanderSeat + 1}/${game.players.length}${commanderSlot === 1 ? ' · 2nd card' : ''}`}
               </span>
             </div>
 
-            {game.phase === 'players' ? (
+            {choosingPalette ? (
+              <form onSubmit={(event) => { event.preventDefault(); setChoosingPalette(false) }}>
+                <h1 id="setup-title">Choose your pod colors</h1>
+                <fieldset className="palette-options">
+                  <legend className="visually-hidden">Color combination</legend>
+                  {palettes.map((palette) => (
+                    <label className="palette-option" key={palette.id}>
+                      <input className="visually-hidden" type="radio" name="palette" aria-label={`Combination ${palette.id}`} checked={game.palette === palette.id} onChange={() => dispatch({ type: 'set-palette', palette: palette.id })} />
+                      <span className="palette-swatches" aria-hidden="true">{palette.colors.map((color, index) => <span key={index} style={{ backgroundColor: color }} />)}</span>
+                      <span>#{palette.id}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                <button className="primary-button" type="submit">Continue <span aria-hidden="true">→</span></button>
+              </form>
+            ) : game.phase === 'players' ? (
               <form onSubmit={(event) => {
                 event.preventDefault()
                 if (nameProblem) return
@@ -407,25 +529,43 @@ function Game() {
             ) : game.phase === 'commanders' ? (
               <form onSubmit={(event) => {
                 event.preventDefault()
+                if (canHaveSecond) {
+                  setCommanderSlot(1)
+                  return
+                }
                 if (nextCommanderPlayer) {
                   setCommanderSeat(commanderSeat + 1)
+                  setCommanderSlot(0)
                   return
                 }
                 saveCommanderHistory(commanders)
                 setCommanderHistory(loadCommanderHistory())
                 dispatch({ type: 'set-commanders', commanders })
               }}>
-                <h1 id="setup-title">{commanderPlayer.name}&apos;s commander</h1>
+                <h1 id="setup-title">
+                  {commanderPlayer.name}&apos;s {commanderSlot === 1 && firstCommander ? secondCardLabel(firstCommander) : 'commander'}
+                </h1>
                 <CommanderPicker
-                  key={commanderSeat}
+                  key={`${commanderSeat}-${commanderSlot}`}
                   playerName={commanderPlayer.name}
                   seat={commanderSeat}
-                  value={commanders[commanderSeat]}
+                  value={commandZone[commanderSlot] ?? null}
+                  zone={commandZone}
                   history={commanderHistory}
-                  onChange={(commander) => setCommanders(commanders.map((current, seat) => (seat === commanderSeat ? commander : current)))}
+                  partnerOf={commanderSlot === 1 ? firstCommander : undefined}
+                  onChange={(commander) => {
+                    if (commanderSlot === 1) return setCommandZone(commander ? [commandZone[0], commander] : [commandZone[0]])
+                    // A second card that doesn't fit the new first one is dropped.
+                    const second = commandZone[1]
+                    setCommandZone(commander ? [commander, ...(second && canPair(commander, second) ? [second] : [])] : [])
+                  }}
+                  onPickZone={setCommandZone}
                 />
                 <button className="primary-button" type="submit">
-                  {nextCommanderPlayer ? `Next: ${nextCommanderPlayer.name}` : 'Continue'} <span aria-hidden="true">→</span>
+                  {canHaveSecond && firstCommander
+                    ? `Next: ${commanderPlayer.name}'s ${secondCardLabel(firstCommander)}`
+                    : nextCommanderPlayer ? `Next: ${nextCommanderPlayer.name}` : 'Continue'}{' '}
+                  <span aria-hidden="true">→</span>
                 </button>
               </form>
             ) : game.phase === 'bracket' ? (
@@ -492,7 +632,7 @@ function Game() {
           </div>
         </div>
       )}
-    </>
+    </div>
   )
 }
 
@@ -500,8 +640,20 @@ function undoLabel(game: GameState): string {
   const last = game.log.at(-1)
   if (!last) return 'Undo'
   if (last.type === 'pass') return `Undo pass, back to ${game.players[last.from].name}'s turn`
+  if (last.type === 'scoop') return `Undo ${game.players[last.player].name} scooping`
   if (last.type === 'damage') return `Undo ${describeDamage(game, last)}`
   return `Undo ${describeLifeChange(game.players[last.player].name, last)}`
+}
+
+/** The toast after an undo, e.g. "Ann undid 3 poison to Bo" or "Bo undid 3 life gain"; null when there is nothing to undo. */
+function describeUndo(game: GameState): string | null {
+  const last = game.log.at(-1)
+  if (!last) return null
+  if (last.type === 'pass') return `${game.players[last.from].name} undid passing the turn to ${game.players[last.to].name}`
+  if (last.type === 'scoop') return `${game.players[last.player].name} undid scooping`
+  if (last.type === 'damage') return describeDamage(game, last, 'undid')
+  const amount = Math.abs(last.amount)
+  return `${game.players[last.player].name} undid ${amount} life ${last.amount < 0 ? 'loss' : 'gain'}`
 }
 
 const describeLifeChange = (name: string, event: LifeEvent) =>
@@ -521,13 +673,19 @@ const eliminationLabels: Record<Elimination, string> = {
   life: 'Out',
   commander: 'Out · commander damage',
   poison: 'Out · poison',
+  scoop: 'Out · scooped',
 }
 
-function describeDamage(game: GameState, event: DamageEvent): string {
-  const parts = DAMAGE_KINDS.filter((kind) => event.dealt[kind] > 0).map((kind) => `${event.dealt[kind]} ${damageLabels[kind]}`)
+function describeDamage(game: GameState, event: DamageEvent, verb = 'dealt'): string {
+  const commanders = game.players[event.source].commanders
+  // With two commanders, say which one dealt the commander damage.
+  const by = commanders.length > 1 ? commanders.find((commander) => commander.oracleId === event.commander)?.name : undefined
+  const parts = DAMAGE_KINDS.filter((kind) => event.dealt[kind] > 0).map(
+    (kind) => `${event.dealt[kind]} ${damageLabels[kind]}${kind === 'commander' && by ? ` (${by})` : ''}`,
+  )
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]
   const target = event.player === event.source ? 'themselves' : game.players[event.player].name
-  return `${game.players[event.source].name} dealt ${list} to ${target}`
+  return `${game.players[event.source].name} ${verb} ${list} to ${target}`
 }
 
 /** Damage each player took this game; commander damage is combat damage, so it is also counted in `combat`. */
@@ -553,7 +711,7 @@ function SwordIcon() {
   )
 }
 
-type TurnGroup = { round: number; turnPlayer: number; events: (LifeEvent | DamageEvent)[] }
+type TurnGroup = { round: number; turnPlayer: number; events: (LifeEvent | DamageEvent | ScoopEvent)[] }
 
 function groupByTurn(log: GameEvent[]): TurnGroup[] {
   const groups: TurnGroup[] = []
@@ -572,9 +730,12 @@ const formatTime = (iso: string) =>
 function GameSummary({ game, onNewGame }: { game: GameState; onNewGame: () => void }) {
   const name = (id: number) => game.players[id].name
   const groups = groupByTurn(game.log)
+  const losses = eliminationDetails(game)
+  const survivors = game.players.filter((player) => !elimination(game, player.id))
+  const winner = survivors.length === 1 ? survivors[0].id : null
 
   return (
-    <main className="summary-screen">
+    <main className="summary-screen" style={paletteStyle(game.palette)}>
       <header className="game-header">
         <div>
           <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
@@ -586,16 +747,23 @@ function GameSummary({ game, onNewGame }: { game: GameState; onNewGame: () => vo
         <section className="final-totals" aria-label="Final life totals">
           <h1>Final totals</h1>
           <ul>
-            {game.players.map((player) => (
-              <li key={player.id} className={`seat-chip seat-${player.id + 1}`}>
+            {game.players.map((player) => {
+              const loss = losses[player.id]
+              const cause = loss?.cause === 'scoop' ? 'Scooped' : loss?.source === player.id ? 'Eliminated themselves' : loss?.source !== null && loss?.source !== undefined ? `Eliminated by ${name(loss.source)}` : 'Cause unknown'
+              return <li key={player.id} className={`seat-chip seat-${player.id + 1}${elimination(game, player.id) ? ' lost' : ''}`}>
                 <span>{player.name}</span>
                 <strong>{player.life}</strong>
+                {winner === player.id && <small className="result-label">Winner</small>}
+                {elimination(game, player.id) && loss && <small className="result-label">Round {loss.round} · {cause}</small>}
                 <DamageStatsLine stats={damageStats(game.log, player.id)} />
               </li>
-            ))}
+            })}
           </ul>
           <button className="primary-button" type="button" onClick={onNewGame}>
             New game <span aria-hidden="true">→</span>
+          </button>
+          <button className="debug-download" type="button" onClick={downloadDebugLog}>
+            Download debug log (JSON)
           </button>
         </section>
         <section className="play-by-play" aria-label="Play by play">
@@ -611,8 +779,8 @@ function GameSummary({ game, onNewGame }: { game: GameState; onNewGame: () => vo
                     {group.events.map((event, eventIndex) => (
                       <li key={eventIndex} className="log-entry">
                         <span className={`seat-dot seat-${event.player + 1}`} aria-hidden="true" />
-                        <span>{event.type === 'life' ? describeLifeChange(name(event.player), event) : describeDamage(game, event)}</span>
-                        <span className="log-life">{event.lifeBefore} → {event.lifeAfter}</span>
+                        <span>{event.type === 'life' ? describeLifeChange(name(event.player), event) : event.type === 'damage' ? describeDamage(game, event) : `${name(event.player)} scooped`}</span>
+                        <span className="log-life">{event.type !== 'scoop' && `${event.lifeBefore} → ${event.lifeAfter}`}</span>
                         <time dateTime={event.at}>{formatTime(event.at)}</time>
                       </li>
                     ))}

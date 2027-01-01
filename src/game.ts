@@ -1,11 +1,12 @@
-import type { Commander } from './scryfall'
+import { isBackground, type Commander } from './scryfall'
+import { defaultPalette, isPalette } from './palettes'
 
 export type Player = {
   id: number
   name: string
   life: number
-  /** Optional: a single commander for now (no partners yet). */
-  commander: Commander | null
+  /** The command zone: none, one, or two (partners, a background, a Doctor and companion). The first is in front. */
+  commanders: Commander[]
 }
 
 /** Taps on the same player within this many milliseconds of the previous tap form one life change. */
@@ -40,6 +41,14 @@ export type PassEvent = {
   at: string
 }
 
+export type ScoopEvent = {
+  type: 'scoop'
+  round: number
+  turnPlayer: number
+  player: number
+  at: string
+}
+
 export const DAMAGE_KINDS = ['commander', 'combat', 'nonCombat', 'poison'] as const
 export type DamageKind = (typeof DAMAGE_KINDS)[number]
 export type DamageAmounts = Record<DamageKind, number>
@@ -62,6 +71,8 @@ export type DamageEvent = {
   round: number
   turnPlayer: number
   source: number
+  /** Which of the source's commanders dealt the commander damage (oracle id); null when none was picked. */
+  commander: string | null
   player: number
   dealt: DamageAmounts
   lifeBefore: number
@@ -69,11 +80,13 @@ export type DamageEvent = {
   at: string
 }
 
-export type GameEvent = LifeEvent | PassEvent | DamageEvent
+export type GameEvent = LifeEvent | PassEvent | DamageEvent | ScoopEvent
 
 /** The open damage menu: what `source` has dealt to each player (by seat) since it was opened. */
 export type DamageSession = {
   source: number
+  /** The source's commander that deals commander damage in this session (see `damagingCommander`). */
+  commander: string | null
   dealt: DamageAmounts[]
   lifeBefore: number[]
   /** Players already eliminated when the menu opened get no trackers (and can't take damage). */
@@ -82,6 +95,7 @@ export type DamageSession = {
 
 export type GameState = {
   phase: 'players' | 'commanders' | 'bracket' | 'rule-zero' | 'roll' | 'game' | 'ended'
+  palette: number
   /** The pod's agreed Commander bracket, 1–5. */
   bracket: number | null
   players: Player[]
@@ -100,14 +114,17 @@ export type GameState = {
 }
 
 export type GameAction =
+  | { type: 'set-palette'; palette: number }
   | { type: 'set-names'; names: string[] }
-  | { type: 'set-commanders'; commanders: (Commander | null)[] }
+  | { type: 'set-commanders'; commanders: Commander[][] }
+  | { type: 'swap-commanders'; player: number }
   | { type: 'confirm-bracket'; bracket: number }
   | { type: 'confirm-rule-zero'; damageTracking?: boolean }
   | { type: 'roll'; rolls: number[] }
   | { type: 'start-game' }
   | { type: 'adjust-life'; player: number; amount: number; at?: string }
   | { type: 'pass-turn'; at?: string }
+  | { type: 'scoop'; at?: string }
   | { type: 'undo' }
   | { type: 'open-damage'; source: number }
   | { type: 'adjust-damage'; player: number; kind: DamageKind; amount: number }
@@ -118,12 +135,13 @@ export type GameAction =
 export function newGame(): GameState {
   return {
     phase: 'players',
+    palette: defaultPalette,
     bracket: null,
     players: Array.from({ length: 4 }, (_, id) => ({
       id,
       name: `Player ${id + 1}`,
       life: 40,
-      commander: null,
+      commanders: [],
     })),
     activePlayer: null,
     startingPlayer: null,
@@ -137,6 +155,8 @@ export function newGame(): GameState {
 
 export function gameReducer(state: GameState, action: GameAction): GameState {
   switch (action.type) {
+    case 'set-palette':
+      return state.phase === 'players' && isPalette(action.palette) ? { ...state, palette: action.palette } : state
     case 'set-names': {
       if (state.phase !== 'players' || namesError(action.names, state.players.length)) return state
       return {
@@ -146,11 +166,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       }
     }
     case 'set-commanders':
-      if (state.phase !== 'commanders' || action.commanders.length !== state.players.length) return state
+      if (state.phase !== 'commanders' || action.commanders.length !== state.players.length || action.commanders.some((zone) => zone.length > 2)) return state
       return {
         ...state,
         phase: 'bracket',
-        players: state.players.map((player) => ({ ...player, commander: action.commanders[player.id] ?? null })),
+        players: state.players.map((player) => ({ ...player, commanders: action.commanders[player.id] ?? [] })),
       }
     case 'confirm-bracket':
       if (state.phase !== 'bracket' || !Number.isInteger(action.bracket) || action.bracket < 1 || action.bracket > 5) return state
@@ -166,7 +186,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return { ...state, phase: 'game', startingPlayer: state.activePlayer, round: 1 }
     case 'adjust-life': {
       const target = state.players[action.player]
-      if (state.phase !== 'game' || state.damage || state.activePlayer === null || !target || action.amount === 0) return state
+      if (state.phase !== 'game' || state.damage || state.activePlayer === null || !target || action.amount === 0 || elimination(state, target.id) === 'scoop') return state
       return {
         ...state,
         players: state.players.map((player) =>
@@ -187,7 +207,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       }
     }
     case 'pass-turn':
-      if (state.phase !== 'game' || state.damage || state.activePlayer === null) return state
+      if (state.phase !== 'game' || state.damage || state.activePlayer === null || state.players.every((player) => isEliminated(state, player.id))) return state
       {
         const { next, round } = nextTurn(state, state.activePlayer)
         return {
@@ -197,11 +217,24 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           log: [...state.log, { type: 'pass', round: state.round, from: state.activePlayer, to: next, at: action.at ?? new Date().toISOString() }],
         }
       }
+    case 'scoop': {
+      if (state.phase !== 'game' || state.damage || state.activePlayer === null || isEliminated(state, state.activePlayer)) return state
+      const player = state.activePlayer
+      const othersRemain = state.players.some((seat) => seat.id !== player && !isEliminated(state, seat.id))
+      const turn = othersRemain ? nextTurn(state, player) : { next: player, round: state.round }
+      return {
+        ...state,
+        activePlayer: turn.next,
+        round: turn.round,
+        log: [...state.log, { type: 'scoop', round: state.round, turnPlayer: player, player, at: action.at ?? new Date().toISOString() }],
+      }
+    }
     case 'undo': {
       const last = state.log.at(-1)
       if (state.phase !== 'game' || state.damage || !last) return state
       const log = state.log.slice(0, -1)
       if (last.type === 'pass') return { ...state, log, activePlayer: last.from, round: last.round }
+      if (last.type === 'scoop') return { ...state, log, activePlayer: last.player, round: last.round }
       // Life and damage events both restore the player's life from before the action.
       return {
         ...state,
@@ -215,6 +248,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         ...state,
         damage: {
           source: action.source,
+          commander: damagingCommander(state.players[action.source]),
           dealt: state.players.map(() => ({ commander: 0, combat: 0, nonCombat: 0, poison: 0 })),
           lifeBefore: state.players.map((player) => player.life),
           out: state.players.map((player) => isEliminated(state, player.id)),
@@ -246,6 +280,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
               round: state.round,
               turnPlayer: state.activePlayer!,
               source: damage.source,
+              commander: damage.commander,
               player,
               dealt,
               lifeBefore: damage.lifeBefore[player],
@@ -255,6 +290,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           : [],
       )
       return { ...state, damage: null, log: [...state.log, ...events] }
+    }
+    case 'swap-commanders': {
+      // The damage menu fixes which commander deals commander damage, so the order can't change while it is open.
+      const player = state.players[action.player]
+      if (!player || player.commanders.length < 2 || state.damage) return state
+      return { ...state, players: state.players.map((current) => (current === player ? { ...current, commanders: [...current.commanders].reverse() } : current)) }
     }
     case 'end-game':
       if (state.phase !== 'game' || state.damage) return state
@@ -308,7 +349,7 @@ function isValidRoll(rolls: number[], count: number): boolean {
 export function openLifeChange(log: GameEvent[], player: number, now: number): LifeEvent | null {
   for (let index = log.length - 1; index >= 0; index--) {
     const event = log[index]
-    if (event.type === 'pass') return null
+    if (event.type === 'pass' || event.type === 'scoop') return null
     if (event.type === 'damage' && event.player === player) return null
     if (event.type === 'life' && event.player === player) return now - Date.parse(event.at) < LIFE_CHANGE_WINDOW ? event : null
   }
@@ -324,31 +365,73 @@ function logLifeChange(log: GameEvent[], change: LifeEvent): GameEvent[] {
   return amount === 0 ? rest : [...rest, { ...open, amount, lifeAfter: change.lifeAfter, at: change.at }]
 }
 
-/** Damage a player has taken this game, including the open damage menu: poison from everyone, commander damage per source. */
-export function damageTaken(state: GameState, player: number): { poison: number; commander: number[] } {
-  const commander = state.players.map(() => 0)
+/**
+ * The commander whose damage counts as commander damage from this player: the front one, unless it is a Background
+ * (an enchantment never deals combat damage), then the other. Null when the player picked no commander.
+ */
+export function damagingCommander(player: Player): string | null {
+  return (player.commanders.find((commander) => !isBackground(commander)) ?? player.commanders[0])?.oracleId ?? null
+}
+
+/** Key for commander damage from one commander: the source seat plus the commander's oracle id. */
+export const commanderKey = (source: number, commander: string | null) => `${source}:${commander ?? ''}`
+
+/** Damage a player has taken this game, including the open damage menu: poison from everyone, commander damage per commander (see `commanderKey`). */
+export function damageTaken(state: GameState, player: number): { poison: number; commander: Record<string, number> } {
+  const commander: Record<string, number> = {}
   let poison = 0
-  const add = (source: number, dealt: DamageAmounts) => {
-    commander[source] += dealt.commander
+  const add = (source: number, from: string | null, dealt: DamageAmounts) => {
+    const key = commanderKey(source, from)
+    commander[key] = (commander[key] ?? 0) + dealt.commander
     poison += dealt.poison
   }
-  for (const event of state.log) if (event.type === 'damage' && event.player === player) add(event.source, event.dealt)
-  if (state.damage) add(state.damage.source, state.damage.dealt[player])
+  for (const event of state.log) if (event.type === 'damage' && event.player === player) add(event.source, event.commander, event.dealt)
+  if (state.damage) add(state.damage.source, state.damage.commander, state.damage.dealt[player])
   return { poison, commander }
 }
 
-export type Elimination = 'life' | 'commander' | 'poison'
+export type Elimination = 'life' | 'commander' | 'poison' | 'scoop'
 
 /** Why a player has lost: 0 or less life, 21+ commander damage from one commander, or 10+ poison. */
 export function elimination(state: GameState, player: number): Elimination | null {
+  if (state.log.some((event) => event.type === 'scoop' && event.player === player)) return 'scoop'
   const taken = damageTaken(state, player)
-  if (taken.commander.some((amount) => amount >= LETHAL_COMMANDER_DAMAGE)) return 'commander'
+  if (Object.values(taken.commander).some((amount) => amount >= LETHAL_COMMANDER_DAMAGE)) return 'commander'
   if (taken.poison >= LETHAL_POISON) return 'poison'
   if (state.players[player].life <= 0) return 'life'
   return null
 }
 
 export const isEliminated = (state: GameState, player: number) => elimination(state, player) !== null
+
+type EliminationDetail = { round: number; cause: 'damage' | 'unknown' | 'scoop'; source: number | null }
+
+/** Reconstruct the latest elimination and its recorded cause from the undoable log. */
+export function eliminationDetails(state: GameState): (EliminationDetail | null)[] {
+  const life = state.players.map(() => 40)
+  const poison = state.players.map(() => 0)
+  const commander = state.players.map(() => new Map<string, number>())
+  const details: (EliminationDetail | null)[] = state.players.map(() => null)
+  for (const event of state.log) {
+    if (event.type === 'pass') continue
+    const player = event.player
+    if (event.type === 'scoop') {
+      details[player] = { round: event.round, cause: 'scoop', source: null }
+      continue
+    }
+    life[player] = event.lifeAfter
+    if (event.type === 'damage') {
+      poison[player] += event.dealt.poison
+      const key = commanderKey(event.source, event.commander)
+      commander[player].set(key, (commander[player].get(key) ?? 0) + event.dealt.commander)
+    }
+    const out = life[player] <= 0 || poison[player] >= LETHAL_POISON ||
+      [...commander[player].values()].some((amount) => amount >= LETHAL_COMMANDER_DAMAGE)
+    if (!out) details[player] = null
+    else if (!details[player]) details[player] = { round: event.round, cause: event.type === 'damage' ? 'damage' : 'unknown', source: event.type === 'damage' ? event.source : null }
+  }
+  return details
+}
 
 /** Who plays after `from`: eliminated players are skipped; passing over (or onto) the starting seat starts a new round. */
 export function nextTurn(state: GameState, from: number): { next: number; round: number } {

@@ -4,8 +4,13 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
-import { elimination, gameReducer, nextTurn, newGame, rollD20s, type GameState } from './game'
+import Site from './Site'
+import { commanderKey, damageTaken, elimination, eliminationDetails, gameReducer, nextTurn, newGame, rollD20s, type GameState } from './game'
+import { loadSavedGame, saveGame, SAVE_VERSION } from './savedGame'
+import { clearDebugLog, DEBUG_LOG_LIMIT, loadDebugLog, logDebugEvent } from './debugLog'
+import { canPair, pairingsOf, toCommander } from './scryfall'
 import { loadNameHistory, saveNameHistory } from './nameHistory'
+import { CARD_H, CARD_W, SLEEVE_H, SLEEVE_W, sleeveSlip } from './sleeve'
 
 afterEach(() => {
   cleanup()
@@ -13,15 +18,36 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   localStorage.clear()
+  clearDebugLog()
+  window.history.replaceState({}, '', '/')
 })
 
 const FULL_REVEAL = 1000 + 3 * 600
+
+it('opens the life counter from the landing page without clearing a saved game', () => {
+  const saved: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  saveGame(saved)
+  window.history.replaceState({}, '', '/')
+  render(<Site />)
+  expect(screen.getByRole('link', { name: /open life counter/i })).toHaveAttribute('href', '/play')
+  expect(screen.getByText('Demo coming soon')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /watch full screen/i })).toBeDisabled()
+  expect(loadSavedGame()).toEqual(saved)
+  cleanup()
+  window.history.replaceState({}, '', '/play')
+  render(<Site />)
+  expect(screen.getByText("Player 1's turn")).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: /good games/i })).not.toBeInTheDocument()
+})
 
 // d20 results 3, 5, 19 and 7: Player 3 rolls highest.
 const mockRolls = () =>
   vi.spyOn(Math, 'random').mockReturnValueOnce(0.1).mockReturnValueOnce(0.2).mockReturnValueOnce(0.9).mockReturnValueOnce(0.3)
 
 async function enterNames(user: ReturnType<typeof userEvent.setup>, names: string[]) {
+  if (screen.queryByRole('heading', { name: 'Choose your pod colors' })) {
+    await user.click(screen.getByRole('button', { name: /continue/i }))
+  }
   for (const [seat, name] of names.entries()) {
     const input = screen.getByLabelText(`Seat ${seat + 1} name`)
     await user.clear(input)
@@ -66,6 +92,8 @@ it('guides the pod through setup and tracks life and turns', async () => {
   render(<App />)
 
   expect(screen.getByRole('main', { hidden: true })).toHaveAttribute('inert')
+  expect(screen.getByRole('radio', { name: 'Combination 257' })).toBeChecked()
+  await user.click(screen.getByRole('button', { name: /continue/i }))
   expect(screen.getByRole('button', { name: /continue/i })).toBeDisabled()
   await enterNames(user, ['Player 1', 'Player 2', 'player 1', 'Player 4'])
   expect(screen.getByText('Each player needs a different name.')).toBeInTheDocument()
@@ -98,7 +126,10 @@ it('guides the pod through setup and tracks life and turns', async () => {
   expect(screen.getByLabelText('Player 3 roll')).toHaveTextContent('19')
   expect(screen.getByText("Player 3 goes first")).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /pass turn/i })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Start game, Player 3 goes first' }))
+  const start = screen.getByRole('button', { name: 'Start game, Player 3 goes first' })
+  expect(start.querySelector('svg')).toBeInTheDocument()
+  expect(start.textContent).toBe('')
+  await user.click(start)
 
   expect(document.documentElement).toHaveClass('input-locked')
   expect(document.querySelector('meta[name="viewport"]')?.getAttribute('content')).toContain('user-scalable=no')
@@ -226,8 +257,14 @@ it('shows the running change and undoes it from next to the pass button', async 
   await user.click(screen.getByRole('button', { name: 'Pass turn to Player 4' }))
   await user.click(screen.getByRole('button', { name: "Undo pass, back to Player 3's turn" }))
   expect(screen.getByText("Player 3's turn")).toBeInTheDocument()
+  // A toast in the middle of the screen says what was undone, and replaces the previous one.
+  expect(screen.getByText('Player 3 undid passing the turn to Player 4')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Undo Player 2 took 2 damage' }))
   expect(screen.getByLabelText('Player 2 life total')).toHaveTextContent('40')
+  expect(screen.getByText('Player 2 undid 2 life loss')).toBeInTheDocument()
+  expect(screen.queryByText(/undid passing the turn/)).not.toBeInTheDocument()
+  await act(() => vi.advanceTimersByTimeAsync(2600))
+  expect(screen.queryByText('Player 2 undid 2 life loss')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
 
   await user.click(screen.getByRole('button', { name: 'Game menu' }))
@@ -255,9 +292,9 @@ it('tracks damage per source and type, with lethal commander damage, poison and 
   state = gameReducer(state, { type: 'close-damage', at })
   expect(state.damage).toBeNull()
   expect(state.log).toEqual([
-    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 0, dealt: { commander: 0, combat: 0, nonCombat: 1, poison: 0 }, lifeBefore: 40, lifeAfter: 39, at },
-    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 1, dealt: { commander: 15, combat: 4, nonCombat: 0, poison: 0 }, lifeBefore: 40, lifeAfter: 21, at },
-    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 2, dealt: { commander: 0, combat: 0, nonCombat: 0, poison: 3 }, lifeBefore: 40, lifeAfter: 40, at },
+    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 0, commander: null, dealt: { commander: 0, combat: 0, nonCombat: 1, poison: 0 }, lifeBefore: 40, lifeAfter: 39, at },
+    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 1, commander: null, dealt: { commander: 15, combat: 4, nonCombat: 0, poison: 0 }, lifeBefore: 40, lifeAfter: 21, at },
+    { type: 'damage', round: 1, turnPlayer: 0, source: 0, player: 2, commander: null, dealt: { commander: 0, combat: 0, nonCombat: 0, poison: 3 }, lifeBefore: 40, lifeAfter: 40, at },
   ])
 
   // A new opening can't take back logged damage; commander damage adds up per source.
@@ -353,6 +390,50 @@ it('opens the damage menu from a sword and logs it in the play by play', async (
   expect(screen.getByText('Took 4 combat')).toBeInTheDocument()
 })
 
+it('names the source, amounts and target in the toast when undoing damage', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  render(<App />)
+  await startGame(user)
+  await user.click(screen.getByRole('button', { name: 'Deal damage from Player 3' }))
+  for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Add poison to Player 1' }))
+  await user.click(screen.getByRole('button', { name: 'Add non-combat damage to Player 3' }))
+  await user.click(screen.getByRole('button', { name: 'Close damage from Player 3' }))
+  await user.click(screen.getByRole('button', { name: 'Undo Player 3 dealt 1 non-combat damage to themselves' }))
+  expect(screen.getByText('Player 3 undid 1 non-combat damage to themselves')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Undo Player 3 dealt 3 poison to Player 1' }))
+  expect(screen.getByText('Player 3 undid 3 poison to Player 1')).toBeInTheDocument()
+})
+
+it('keeps a debug log of presses and actions, including what undo reverted, outside the game', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  render(<App />)
+  await startGame(user)
+  await user.click(screen.getByRole('button', { name: 'Decrease Player 1 life' }))
+  await user.click(screen.getByRole('button', { name: /^Undo / }))
+
+  const events = window.sleeveUpLog!.events()
+  expect(events).toContainEqual(expect.objectContaining({ kind: 'click', label: 'Seat 1 name', state: expect.objectContaining({ phase: 'players' }) }))
+  expect(events).toContainEqual(expect.objectContaining({ kind: 'action', action: { type: 'start-game' } }))
+  expect(events.at(-2)).toMatchObject({ kind: 'click', label: 'Undo Player 1 took 1 damage' })
+  expect(events.at(-1)).toMatchObject({ kind: 'action', action: { type: 'undo' }, reverted: 'Player 1 undid 1 life loss', state: { life: [39, 40, 40, 40] } })
+  expect(JSON.parse(localStorage.getItem('sleeve-up:debug-log')!)).toHaveLength(events.length)
+
+  await user.click(screen.getByRole('button', { name: 'Game menu' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Copy debug log' }))
+  expect(await screen.findByText('Debug log copied')).toBeInTheDocument()
+  expect(JSON.parse(await navigator.clipboard.readText()).at(-1)).toMatchObject({ kind: 'click', label: 'Copy debug log' })
+
+  await endGame(user)
+  expect(screen.getByRole('button', { name: 'Download debug log (JSON)' })).toBeInTheDocument()
+  expect(window.sleeveUpLog!.events().at(-1)).toMatchObject({ action: { type: 'end-game' } })
+
+  for (let i = 0; i < DEBUG_LOG_LIMIT + 5; i++) logDebugEvent({ kind: 'system', label: `event ${i}` })
+  expect(loadDebugLog()).toHaveLength(DEBUG_LOG_LIMIT)
+  expect(loadDebugLog().at(-1)?.label).toBe(`event ${DEBUG_LOG_LIMIT + 4}`)
+})
+
 it('can turn damage tracking off before the game, leaving only + and −', async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   mockRolls()
@@ -374,14 +455,63 @@ it('ends the game and shows the play by play', async () => {
   await endGame(user)
 
   const playByPlay = screen.getByRole('region', { name: 'Play by play' })
+  expect(screen.queryByText('Winner')).not.toBeInTheDocument()
   expect(within(playByPlay).getByText("Round 1 · Player 1's turn")).toBeInTheDocument()
   expect(within(playByPlay).getByText('Player 2 took 3 damage')).toBeInTheDocument()
   expect(within(playByPlay).getByText('40 → 37')).toBeInTheDocument()
   expect(document.documentElement).not.toHaveClass('input-locked')
 
   await user.click(screen.getByRole('button', { name: /new game/i }))
+  expect(screen.getByRole('heading', { name: 'Choose your pod colors' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: /continue/i }))
   expect(screen.getByRole('heading', { name: "Who's playing?" })).toBeInTheDocument()
   expect(screen.getByLabelText('Seat 1 name')).toHaveValue('')
+})
+
+it('resumes a game in progress after a reload, until it ends', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  vi.spyOn(Math, 'random').mockReturnValueOnce(0.99).mockReturnValueOnce(0.2).mockReturnValueOnce(0.1).mockReturnValueOnce(0.3)
+  render(<App />)
+  await startGame(user)
+  for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: /decrease player 2 life/i }))
+  await user.click(screen.getByRole('button', { name: 'Pass turn to Player 2' }))
+  cleanup()
+
+  render(<App />)
+  expect(screen.getByLabelText('Player 2 life total')).toHaveTextContent('37')
+  expect(screen.getByText("Player 2's turn")).toBeInTheDocument()
+  // Undo history survives too.
+  await user.click(screen.getByRole('button', { name: "Undo pass, back to Player 1's turn" }))
+  expect(screen.getByText("Player 1's turn")).toBeInTheDocument()
+  await endGame(user)
+  cleanup()
+
+  render(<App />)
+  expect(screen.getByRole('heading', { name: 'Choose your pod colors' })).toBeInTheDocument()
+  cleanup()
+})
+
+it('discards saved games that the current version cannot resume', () => {
+  const started: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0, bracket: 2 }
+  saveGame(started)
+  expect(loadSavedGame()).toEqual(started)
+  const store = (value: unknown) => localStorage.setItem('sleeve-up:game', JSON.stringify(value))
+  const incompatible = [
+    started, // Saved before saves had a version.
+    { version: SAVE_VERSION - 1, game: started },
+    { version: SAVE_VERSION, game: { ...started, players: started.players.slice(1) } },
+    { version: SAVE_VERSION, game: { ...started, palette: 9999 } },
+    { version: SAVE_VERSION, game: { ...started, log: [{ type: 'scoop', round: 1, turnPlayer: 0, player: 1, at: '2027-01-01T00:00:00.000Z' }] } },
+    { version: SAVE_VERSION, game: { ...started, log: [{ type: 'mana', at: '2027-01-01T00:00:00.000Z' }] } },
+    { version: SAVE_VERSION, game: { ...started, players: started.players.map((player) => ({ ...player, commander: null, commanders: undefined })) } },
+  ]
+  for (const saved of incompatible) {
+    store(saved)
+    expect(loadSavedGame()).toBeNull()
+    expect(localStorage.getItem('sleeve-up:game')).toBeNull()
+  }
+  localStorage.setItem('sleeve-up:game', '{not json')
+  expect(loadSavedGame()).toBeNull()
 })
 
 it('remembers names per seat and offers previous names, except the defaults', async () => {
@@ -393,6 +523,7 @@ it('remembers names per seat and offers previous names, except the defaults', as
   cleanup()
 
   render(<App />)
+  await user.click(screen.getByRole('button', { name: /continue/i }))
   expect(screen.getByLabelText('Seat 1 name')).toHaveValue('Ann')
   expect(screen.getByLabelText('Seat 3 name')).toHaveValue('')
   const options = (seat: number) =>
@@ -481,6 +612,8 @@ it('picks a commander from Scryfall by its front face, with another version, and
   expect(screen.queryByRole('button', { name: /^Close Player 1's commander/ })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: /^Show Player 1's commander/ })).toBeVisible()
   cleanup()
+  // Leave the unfinished game behind, as if it was never played.
+  localStorage.removeItem('sleeve-up:game')
 
   render(<App />)
   await enterNames(user, seatNames)
@@ -514,4 +647,247 @@ it('changes life by 1 on a tap and by 10 per half second while held', async () =
 
   await endGame(user)
   expect(screen.getByText('Player 2 took 21 damage')).toBeInTheDocument()
+})
+
+const scryfallCard = (name: string, typeLine: string, oracleText: string) => ({
+  id: `${name}-id`,
+  oracle_id: `${name}-oracle`,
+  name,
+  type_line: typeLine,
+  oracle_text: oracleText,
+  set: 'cmr',
+  set_name: 'Commander Legends',
+  collector_number: '1',
+  released_at: '2020-11-20',
+  image_uris: { normal: `${name}.jpg`, art_crop: `${name}-art.jpg` },
+})
+const tymna = scryfallCard('Tymna the Weaver', 'Legendary Creature — Human Cleric', 'Lifelink\nPartner (You can have two commanders if both have partner.)')
+const kraum = scryfallCard("Kraum, Ludevic's Opus", 'Legendary Creature — Zombie Horror', 'Flying, haste\nPartner (You can have two commanders if both have partner.)')
+const abdel = scryfallCard('Abdel Adrian, Gorion\'s Ward', 'Legendary Creature — Human Warrior', 'Choose a Background (You can have a Background as a second commander.)')
+const noble = scryfallCard('Noble Heritage', 'Legendary Enchantment — Background', 'Commander creatures you own have "…"')
+
+it('preserves the selected palette when a game resumes', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  render(<App />)
+  await user.click(screen.getByRole('radio', { name: 'Combination 281' }))
+  await startGame(user)
+  expect(loadSavedGame()?.palette).toBe(281)
+  cleanup()
+  render(<App />)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('main').closest('.game-root')).toHaveStyle('--seat-1: #ffefae')
+})
+
+it('shows only the relevant commander and excludes Backgrounds from the board label', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  const [t, k, a, n] = [tymna, kraum, abdel, noble].map((card) => toCommander(card)!)
+  const state: GameState = {
+    ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0,
+    players: newGame().players.map((player) => ({ ...player, commanders: player.id === 0 ? [k, t] : player.id === 1 ? [n, a] : [] })),
+  }
+  saveGame(state)
+  render(<App />)
+  expect(within(screen.getByRole('article', { name: 'Player 1' })).getByText(k.name)).toBeInTheDocument()
+  const second = screen.getByRole('article', { name: 'Player 2' })
+  expect(within(second).getByText(a.name)).toBeInTheDocument()
+  expect(within(second).queryByText(n.name)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Deal damage from Player 1' }))
+  expect(within(second).getByLabelText('Player 2 commander damage')).toHaveTextContent('0')
+  expect(document.querySelector('.tracker-name')).not.toBeInTheDocument()
+})
+
+it('reports elimination causes and the sole winner, respecting undo and each damage type', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  state = gameReducer(state, { type: 'adjust-life', player: 1, amount: -40 })
+  state = gameReducer(state, { type: 'pass-turn' })
+  state = gameReducer(state, { type: 'open-damage', source: 2 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'poison', amount: 10 })
+  state = gameReducer(state, { type: 'close-damage' })
+  expect(eliminationDetails(state)[2]).toEqual({ round: 1, cause: 'damage', source: 2 })
+  state = gameReducer(state, { type: 'undo' })
+  expect(eliminationDetails(state)[2]).toBeNull()
+  state = gameReducer(state, { type: 'open-damage', source: 2 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'poison', amount: 10 })
+  state = gameReducer(state, { type: 'close-damage' })
+  state = gameReducer(state, { type: 'pass-turn' })
+  state = gameReducer(state, { type: 'open-damage', source: 3 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 3, kind: 'commander', amount: 21 })
+  state = gameReducer(state, { type: 'close-damage' })
+  saveGame(state)
+  render(<App />)
+  await endGame(user)
+  const totals = screen.getByRole('region', { name: 'Final life totals' })
+  expect(within(totals).getByText('Winner').closest('li')).toHaveTextContent('Player 1')
+  expect(within(totals).getByText('Round 1 · Cause unknown').closest('li')).toHaveClass('lost')
+  expect(within(totals).getAllByText('Round 1 · Eliminated themselves')).toHaveLength(2)
+})
+
+it('attributes lethal damage to its source, not the active player', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 1, startingPlayer: 0 }
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  expect(gameReducer(state, { type: 'scoop' })).toBe(state)
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'poison', amount: 6 })
+  state = gameReducer(state, { type: 'close-damage' })
+  state = gameReducer(state, { type: 'open-damage', source: 3 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'poison', amount: 4 })
+  state = gameReducer(state, { type: 'close-damage' })
+  expect(eliminationDetails(state)[2]).toEqual({ round: 1, cause: 'damage', source: 3 })
+  state = gameReducer(state, { type: 'undo' })
+  expect(eliminationDetails(state)[2]).toBeNull()
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'poison', amount: 4 })
+  state = gameReducer(state, { type: 'close-damage' })
+  expect(eliminationDetails(state)[2]).toEqual({ round: 1, cause: 'damage', source: 0 })
+  saveGame(state)
+  render(<App />)
+  await endGame(user)
+  expect(within(screen.getByRole('region', { name: 'Final life totals' })).getByText('Round 1 · Eliminated by Player 1')).toBeInTheDocument()
+})
+
+it('lets the active player scoop, resume the game, and undo the scoop', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  render(<App />)
+  await startGame(user)
+  await user.click(screen.getByRole('button', { name: 'Game menu' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Scoop Player 3' }))
+  expect(screen.getByText('Out · scooped')).toBeInTheDocument()
+  expect(screen.getByText("Player 4's turn")).toBeInTheDocument()
+  expect(loadSavedGame()?.log.at(-1)).toMatchObject({ type: 'scoop', player: 2 })
+  cleanup()
+  render(<App />)
+  expect(screen.getByText('Out · scooped')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Undo Player 3 scooping' }))
+  expect(screen.getByText('Player 3 undid scooping')).toBeInTheDocument()
+  expect(screen.getByText("Player 3's turn")).toBeInTheDocument()
+  expect(screen.getByLabelText('Player 3 life total')).toHaveTextContent('40')
+  await user.click(screen.getByRole('button', { name: 'Game menu' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Scoop Player 3' }))
+  await endGame(user)
+  expect(screen.getByText('Round 1 · Scooped')).toBeInTheDocument()
+  expect(screen.getByText('Player 3 scooped')).toBeInTheDocument()
+})
+
+it('restores the turn and round when undoing a scoop and handles the final player', () => {
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 3, startingPlayer: 0, round: 2 }
+  state = gameReducer(state, { type: 'scoop' })
+  expect(state).toMatchObject({ activePlayer: 0, round: 3 })
+  expect(elimination(state, 3)).toBe('scoop')
+  state = gameReducer(state, { type: 'undo' })
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  expect(elimination(state, 3)).toBeNull()
+  state = { ...state, players: state.players.map((player) => player.id === 3 ? player : { ...player, life: 0 }) }
+  state = gameReducer(state, { type: 'scoop' })
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  expect(gameReducer(state, { type: 'scoop' })).toBe(state)
+  expect(gameReducer(state, { type: 'pass-turn' })).toBe(state)
+  expect(gameReducer(state, { type: 'adjust-life', player: 3, amount: 1 })).toBe(state)
+  expect(gameReducer(state, { type: 'undo' }).activePlayer).toBe(3)
+})
+
+it('reads pairing abilities from the rules text and type line', () => {
+  const pir = scryfallCard("Pir, Imaginative Rascal", 'Legendary Creature — Human', 'Partner with Toothy, Imaginary Friend (When this creature enters, …)\nIf one or more counters …')
+  const will = scryfallCard('Will, the Wise', 'Legendary Creature — Human', 'Partner—Friends forever (You can have two commanders if both have this ability.)')
+  expect(pairingsOf(pir)).toEqual([{ kind: 'partner-with', name: 'Toothy, Imaginary Friend' }])
+  expect(pairingsOf(will)).toEqual([{ kind: 'partner-group', group: 'Friends forever' }])
+  expect(pairingsOf(noble)).toEqual([{ kind: 'background' }])
+  const [t, k, a, n, w] = [tymna, kraum, abdel, noble, will].map((found) => toCommander(found)!)
+  expect(canPair(t, k)).toBe(true)
+  expect(canPair(t, t)).toBe(false)
+  expect(canPair(a, n) && canPair(n, a)).toBe(true)
+  expect(canPair(t, n) || canPair(t, w) || canPair(a, k)).toBe(false)
+})
+
+it('deals commander damage from the front commander, counted per partner; a background deals none', () => {
+  const [t, k, a, n] = [tymna, kraum, abdel, noble].map((found) => toCommander(found)!)
+  let state: GameState = { ...newGame(), phase: 'commanders' }
+  state = gameReducer(state, { type: 'set-commanders', commanders: [[t, k], [n, a], [], []] })
+  state = { ...state, phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  expect(gameReducer(state, { type: 'swap-commanders', player: 2 })).toBe(state)
+
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  expect(gameReducer(state, { type: 'swap-commanders', player: 0 })).toBe(state)
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'commander', amount: 15 })
+  state = gameReducer(state, { type: 'close-damage' })
+  state = gameReducer(state, { type: 'swap-commanders', player: 0 })
+  expect(state.players[0].commanders.map((commander) => commander.name)).toEqual([k.name, t.name])
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'commander', amount: 15 })
+  state = gameReducer(state, { type: 'close-damage' })
+  // 30 in total, but 15 from each partner: not lethal.
+  expect(damageTaken(state, 2).commander).toEqual({ [commanderKey(0, t.oracleId)]: 15, [commanderKey(0, k.oracleId)]: 15 })
+  expect(elimination(state, 2)).toBeNull()
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'commander', amount: 6 })
+  expect(elimination(state, 2)).toBe('commander')
+
+  // Abdel deals commander damage even with the background in front.
+  state = gameReducer(gameReducer(state, { type: 'close-damage' }), { type: 'pass-turn' })
+  expect(state.activePlayer).toBe(1)
+  state = gameReducer(state, { type: 'open-damage', source: 1 })
+  expect(state.damage?.commander).toBe(a.oracleId)
+})
+
+it('picks a partner as a second card, swaps it to the front and remembers the pair', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const query = new URL(url).searchParams.get('q') ?? ''
+    const data = query.includes('keyword:partner') ? [tymna, kraum] : [tymna]
+    return new Response(JSON.stringify({ data }), { status: 200 })
+  }))
+  render(<App />)
+  await enterNames(user, seatNames)
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  await user.type(screen.getByLabelText("Search Player 1's commander"), 'tymna')
+  await act(() => vi.advanceTimersByTimeAsync(300))
+  await user.click(await screen.findByRole('button', { name: /^Tymna the Weaver/ }))
+  await user.click(screen.getByRole('button', { name: "Next: Player 1's partner" }))
+  expect(screen.getByRole('heading', { name: "Player 1's partner" })).toBeInTheDocument()
+  expect(screen.getByText(/Player 1\/4 · 2nd card/)).toBeInTheDocument()
+  expect(screen.getByText('No partner')).toBeInTheDocument()
+  // The list of legal partners loads without typing, and never offers the first card again.
+  await user.click(await screen.findByRole('button', { name: /^Kraum, Ludevic's Opus/ }))
+  expect(screen.queryByRole('button', { name: /^Tymna the Weaver/ })).not.toBeInTheDocument()
+  await skipCommanders(user)
+  await user.click(screen.getByRole('radio', { name: /bracket 2/i }))
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  await user.click(screen.getByRole('button', { name: /roll for first player/i }))
+  await act(() => vi.advanceTimersByTimeAsync(FULL_REVEAL + 2000))
+  await user.click(screen.getByRole('button', { name: /^Start game/ }))
+
+  const player1 = screen.getByRole('article', { name: 'Player 1' })
+  expect(within(player1).getByText('Tymna the Weaver')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: "Show Player 1's commanders, Tymna the Weaver and Kraum, Ludevic's Opus" }))
+  await user.click(await screen.findByRole('button', { name: "Bring Kraum, Ludevic's Opus to the front" }))
+  // Swapping keeps the enlarged view open and changes the order everywhere.
+  expect(screen.getByRole('button', { name: "Bring Tymna the Weaver to the front" })).toBeInTheDocument()
+  expect(within(player1).getByText("Kraum, Ludevic's Opus")).toBeInTheDocument()
+  cleanup()
+  // Leave the unfinished game behind, as if it was never played.
+  localStorage.removeItem('sleeve-up:game')
+
+  render(<App />)
+  await enterNames(user, seatNames)
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  const recent = screen.getByRole('list', { name: 'Recently used commanders' })
+  await user.click(within(recent).getByRole('button', { name: /Tymna the Weaver \+ Kraum, Ludevic's Opus/ }))
+  expect(screen.getByRole('button', { name: "Next: Player 1's partner" })).toBeInTheDocument()
+})
+
+it('slips a card inside its sleeve without any corner sticking out', () => {
+  for (const values of [[0, 0, 0], [1, 1, 1], [0, 1, 0], [1, 0, 1], [0.5, 0, 1]]) {
+    let i = 0
+    const { angle, x, y } = sleeveSlip(() => values[i++ % 3] * 0.999999)
+    for (const [cx, cy] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+      const px = (cx * CARD_W) / 2
+      const py = (cy * CARD_H) / 2
+      const rx = x + px * Math.cos(angle) - py * Math.sin(angle)
+      const ry = y + px * Math.sin(angle) + py * Math.cos(angle)
+      expect(Math.abs(rx)).toBeLessThanOrEqual(SLEEVE_W / 2)
+      expect(Math.abs(ry)).toBeLessThanOrEqual(SLEEVE_H / 2)
+    }
+  }
 })
