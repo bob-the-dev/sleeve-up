@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useReducer, useState } from 'react'
 import { brackets } from './brackets'
 import { loadCommanderHistory, saveCommanderHistory } from './commanderHistory'
 import { CommanderPicker } from './CommanderPicker'
+import { CommanderZoom } from './CommanderZoom'
 import { LifeButton } from './LifeButton'
 import { gameReducer, MAX_NAME_LENGTH, MISSING_NAME, nameKey, namesError, newGame, rollD20s, type GameState, type LifeEvent } from './game'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
@@ -33,6 +34,13 @@ const REVEAL_INTERVAL = 600
 /** Delay before the first commander card flips face up, then between seats (ms). */
 const CARD_FLIP_DELAY = 300
 const CARD_FLIP_STAGGER = 150
+/** In game, each commander card peeks in from the screen corner nearest its seat, tilted by this many degrees. */
+const PEEK_TILT = 8
+// Seen from the player, seat 1 and 3's screen corner is on their right, 2 and 4's on their left; seats 1 and 2 face the other way.
+const peekSide = (seat: number) => (seat % 2 === 0 ? 'right' : 'left')
+const peekAngle = (seat: number) => (seat < 2 ? 180 : 0) + (peekSide(seat) === 'right' ? PEEK_TILT : -PEEK_TILT)
+// Enlarged cards lie sideways with their bottom toward the owner's half of the table.
+const zoomAngle = (seat: number) => (seat === 0 || seat === 3 ? 90 : -90)
 
 const defaultNames = (history: NameHistory, count: number) =>
   Array.from({ length: count }, (_, seat) => history.seats[seat] ?? '')
@@ -45,6 +53,7 @@ function Game() {
   const [commanders, setCommanders] = useState<(Commander | null)[]>(() => game.players.map(() => null))
   // The seat currently picking a commander; one sub-step per player.
   const [commanderSeat, setCommanderSeat] = useState(0)
+  const [zoom, setZoom] = useState<{ seat: number; origin: HTMLElement; shown: boolean } | null>(null)
   const [bracket, setBracket] = useState<number | null>(null)
   // The pass button remounts next to each new active player; keep keyboard focus on it after a pass.
   const [hasPassed, setHasPassed] = useState(false)
@@ -153,12 +162,9 @@ function Game() {
   return (
     <>
       <main className="game-screen" inert={inSetup}>
-        <header className="game-header">
-          <div>
-            <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
-            {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
-          </div>
-          <span className="turn-summary" aria-live="polite">{turnSummary}</span>
+        <header className="game-side game-side-start">
+          <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
+          {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
         </header>
         <section className="board" aria-label="Life totals">
           {game.players.map(renderPlayer)}
@@ -197,8 +203,38 @@ function Game() {
             </button>
           )}
         </section>
-        <p className="round-counter" aria-hidden={!inGame}>{inGame ? `Round ${game.round}` : '\u00a0'}</p>
+        {inGame && game.players.map((player) => player.commander && (
+          <button
+            key={player.id}
+            className={`commander-peek seat-${player.id + 1}`}
+            type="button"
+            aria-label={`Show ${player.name}'s commander, ${player.commander.name}`}
+            style={{ transform: `rotate(${peekAngle(player.id)}deg)`, visibility: zoom?.seat === player.id && zoom.shown ? 'hidden' : undefined }}
+            onClick={(event) => setZoom({ seat: player.id, origin: event.currentTarget, shown: false })}
+          >
+            <Suspense fallback={null}>
+              <CommanderCard3D playerName={player.name} commander={player.commander} still variant="peek" className="commander-peek-card" />
+            </Suspense>
+          </button>
+        ))}
+        <footer className="game-side game-side-end">
+          <span className="turn-summary" aria-live="polite">{turnSummary}</span>
+          <p className="round-counter" aria-hidden={!inGame}>{inGame ? `Round ${game.round}` : '\u00a0'}</p>
+        </footer>
       </main>
+
+      {inGame && zoom && game.players[zoom.seat].commander && (
+        <CommanderZoom
+          playerName={game.players[zoom.seat].name}
+          commander={game.players[zoom.seat].commander!}
+          origin={zoom.origin}
+          originAngle={peekAngle(zoom.seat)}
+          endAngle={zoomAngle(zoom.seat)}
+          still={reduceMotion}
+          onShown={() => setZoom((current) => current && { ...current, shown: true })}
+          onClose={() => setZoom(null)}
+        />
+      )}
 
       {inSetup && (
         <div className="setup-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title">

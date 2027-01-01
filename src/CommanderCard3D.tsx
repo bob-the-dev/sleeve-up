@@ -23,13 +23,27 @@ import type { Commander } from "./scryfall";
 type Props = {
   playerName: string;
   commander: Commander | null;
-  /** Milliseconds before the card flips face up, to stagger the seats. */
-  delay: number;
+  /** Milliseconds before the card flips face up, to stagger the seats (roll only). */
+  delay?: number;
   /** Reduced motion: a still, face-up card. */
   still: boolean;
+  /**
+   * roll: flips face up, then sways, with room to sway around it.
+   * peek: a still, face-up card that fills its box (the in-game corner card).
+   * zoom: face up from the start, swaying a little, nearly filling its box (the enlarged card).
+   */
+  variant?: "roll" | "peek" | "zoom";
+  className?: string;
+  /** Called once the card has been drawn face up (or, without WebGL, once mounted). */
+  onReady?: () => void;
 };
 
-// A Magic card is 63 × 88 mm with ~3 mm corners (drawn at 3.33 mm so the light corner pixels of Scryfall scans never show); the card is 1 unit tall.
+/** How much of the box the card may use (height, width), leaving room for the sway. */
+const FIT = { roll: [1.15, 1.3], peek: [1.02, 1.02], zoom: [1.06, 1.12] } as const;
+/** Sway amplitude per variant (the peek never moves). */
+const SWAY = { roll: 1, peek: 0, zoom: 0.35 } as const;
+
+// A Magic card is 63 × 88 mm with ~3 mm corners (drawn at 3.2 mm so the light corner pixels of Scryfall scans never show); the card is 1 unit tall.
 const CARD_H = 1;
 const CARD_W = 63 / 88;
 const CORNER = 3.2 / 88;
@@ -117,10 +131,17 @@ const easeOutBack = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
 export default function CommanderCard3D({
   playerName,
   commander,
-  delay,
+  delay = 0,
   still,
+  variant = "roll",
+  className = "commander-3d",
+  onReady,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const readyCallback = useRef(onReady);
+  useEffect(() => {
+    readyCallback.current = onReady;
+  });
   const [webgl] = useState(hasWebGL);
   const label = commander
     ? `${playerName}'s commander: ${commander.name}`
@@ -129,7 +150,10 @@ export default function CommanderCard3D({
 
   useEffect(() => {
     const element = host.current;
-    if (!webgl || !element) return;
+    if (!webgl || !element) {
+      readyCallback.current?.();
+      return;
+    }
 
     const renderer = new WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -183,7 +207,17 @@ export default function CommanderCard3D({
     let loadedAt: number | null = null;
     const startedAt = performance.now();
     let disposed = false;
-    const render = () => renderer.render(scene, camera);
+    const isStill = still || variant === "peek";
+    const [fitH, fitW] = FIT[variant];
+    const sway = SWAY[variant];
+    let ready = false;
+    const render = () => {
+      renderer.render(scene, camera);
+      if (!ready && (!imageUrl || loadedAt !== null)) {
+        ready = true;
+        readyCallback.current?.();
+      }
+    };
 
     if (imageUrl) {
       new TextureLoader().load(imageUrl, (texture) => {
@@ -195,31 +229,34 @@ export default function CommanderCard3D({
         frontMaterial.color.set(0xffffff);
         frontMaterial.needsUpdate = true;
         loadedAt = performance.now();
-        if (still) render();
+        if (isStill) render();
       });
     }
 
     const resize = () => {
-      const { width, height } = element.getBoundingClientRect();
+      // Layout size, not the on-screen box: the enlarged card is rotated and scaled while it animates.
+      const width = element.clientWidth;
+      const height = element.clientHeight;
       if (width === 0 || height === 0) return;
       renderer.setSize(width, height);
       camera.aspect = width / height;
       // Keep the card (plus room to sway) inside the view in both directions.
       const halfView = Math.tan(MathUtils.degToRad(FOV / 2));
       camera.position.z = Math.max(
-        (CARD_H * 1.15) / 2 / halfView,
-        (CARD_W * 1.3) / 2 / halfView / camera.aspect,
+        (CARD_H * fitH) / 2 / halfView,
+        (CARD_W * fitW) / 2 / halfView / camera.aspect,
       );
       camera.updateProjectionMatrix();
-      if (still) render();
+      if (isStill) render();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(element);
     resize();
 
-    if (still) {
-      // Face up when there is a commander, otherwise its back; no motion.
-      card.rotation.set(-0.12, imageUrl ? 0.18 : Math.PI + 0.18, 0);
+    if (isStill) {
+      // Face up when there is a commander, otherwise its back; no motion. The peek lies flat in its corner.
+      const tilt = variant === "peek" ? 0.06 : 1;
+      card.rotation.set(-0.12 * tilt, (imageUrl ? 0 : Math.PI) + 0.18 * tilt, 0);
       render();
     } else {
       // Each card gets its own phase and slightly different speeds, so the seats never sway in unison.
@@ -233,15 +270,17 @@ export default function CommanderCard3D({
         const flipStart =
           loadedAt === null ? null : Math.max(startedAt + delay, loadedAt);
         const flip =
-          flipStart === null
+          variant === "zoom"
+            ? 1
+            : flipStart === null
             ? 0
             : easeOutBack(
                 Math.min(1, Math.max(0, (now - flipStart) / FLIP_MS)),
               );
-        card.rotation.y = Math.PI * (1 - flip) + Math.sin(t * speed[0]) * 0.22;
-        card.rotation.x = -0.12 + Math.sin(t * speed[1]) * 0.07;
-        card.rotation.z = Math.sin(t * speed[2]) * 0.02;
-        card.position.y = Math.sin(t * speed[3]) * 0.015;
+        card.rotation.y = Math.PI * (1 - flip) + Math.sin(t * speed[0]) * 0.22 * sway;
+        card.rotation.x = (-0.12 + Math.sin(t * speed[1]) * 0.07) * sway;
+        card.rotation.z = Math.sin(t * speed[2]) * 0.02 * sway;
+        card.position.y = Math.sin(t * speed[3]) * 0.015 * sway;
         render();
       });
     }
@@ -266,10 +305,10 @@ export default function CommanderCard3D({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [webgl, imageUrl, delay, still]);
+  }, [webgl, imageUrl, delay, still, variant]);
 
   return (
-    <div className="commander-3d" ref={host} role="img" aria-label={label}>
+    <div className={className} ref={host} role="img" aria-label={label}>
       {!webgl &&
         (imageUrl ? (
           <img src={imageUrl} alt="" />

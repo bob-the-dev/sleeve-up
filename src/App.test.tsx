@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
@@ -276,6 +276,19 @@ it('picks a commander from Scryfall by its front face, with another version, and
   const commanderCard = await screen.findByRole('img', { name: "Player 1's commander: Esika, God of the Tree" })
   expect(commanderCard.querySelector('img')).toHaveAttribute('src', 'sld-front.jpg')
   expect(screen.getByRole('img', { name: 'Player 2 has no commander' })).toBeInTheDocument()
+
+  // In game the card peeks out of its corner (only for players with a commander) and enlarges on a tap.
+  await act(() => vi.advanceTimersByTimeAsync(3000))
+  await user.click(screen.getByRole('button', { name: /^Start game/ }))
+  expect(screen.getAllByRole('button', { name: /^Show .+'s commander/ })).toHaveLength(1)
+  await user.click(await screen.findByRole('button', { name: "Show Player 1's commander, Esika, God of the Tree" }))
+  expect(await screen.findByRole('button', { name: "Close Player 1's commander, Esika, God of the Tree" })).toHaveFocus()
+  // The corner card hides while its enlarged copy is shown.
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Show Player 1's commander/ })).not.toBeInTheDocument())
+  expect(screen.getByRole('img', { name: "Player 1's commander: Esika, God of the Tree" }).querySelector('img')).toHaveAttribute('src', 'sld-front.jpg')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('button', { name: /^Close Player 1's commander/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Show Player 1's commander/ })).toBeVisible()
   cleanup()
 
   render(<App />)
