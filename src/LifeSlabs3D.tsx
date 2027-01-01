@@ -39,6 +39,9 @@ const CAMERA_Z = 1000
 /** Depth range (px above and below the board surface) mapped into the depth buffer; nudged corners rise a bit. */
 const Z_NEAR = 40
 const RADIUS = 8
+/** Dimmed slabs blend this far toward the app background (in sRGB, like CSS), matching the flat areas' .6 dark overlay. */
+const DIM_COLOR = new Color('#111314').convertLinearToSRGB()
+const DIM_AMOUNT = 0.6
 const DEPTH = 40
 const BEVEL = 8
 /** Key light from the upper left and mostly in front, so shadows fall down and right into the gaps. */
@@ -146,6 +149,8 @@ type Slab = {
   width: number
   height: number
   base: Color
+  /** 0 = full color, 1 = dimmed (lost the starting roll or eliminated); eased so the change fades. */
+  dim: number
   tiltX: Spring
   tiltY: Spring
   twist: Spring
@@ -259,7 +264,7 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
       // Tilt in the slab's own frame, then turn it to face its player.
       mesh.rotation.order = 'ZYX'
       scene.add(mesh)
-      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), tiltX: spring(), tiltY: spring(), twist: spring() }
+      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring() }
       slabs[seat] = slab
       return slab
     }
@@ -283,14 +288,14 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
       // A nudge only, so the slab keeps its size: it dips toward the tapped side (minus on the player's left,
       // plus on their right) with a little wobble and twist, then settles.
       const side = amount > 0 ? 1 : -1
-      // Impulses in radians per second. Gains peak around 2°; damage hits harder (about 5° for 1, up to 8° for
-      // big hits) with a stronger wobble and twist. Velocities are capped so rapid taps can't flip a slab.
-      const force = amount > 0 ? 0.7 : Math.min(2.6, 1.7 + (Math.abs(amount) - 1) * 0.12)
-      const shake = amount > 0 ? 0.6 : 1.4
-      const cap = (value: number) => Math.max(-3, Math.min(3, value))
+      // Impulses in radians per second. Gains peak around 1°; damage hits a bit harder (about 3° for 1, up to 5°
+      // for big hits) with a slightly stronger wobble. Velocities are capped so rapid taps can't pile up.
+      const force = amount > 0 ? 0.45 : Math.min(1.6, 1 + (Math.abs(amount) - 1) * 0.07)
+      const shake = amount > 0 ? 0.35 : 0.8
+      const cap = (value: number) => Math.max(-1.8, Math.min(1.8, value))
       slab.tiltY.velocity = cap(slab.tiltY.velocity + side * 0.8 * force)
       slab.tiltX.velocity = cap(slab.tiltX.velocity + (Math.random() - 0.5) * shake)
-      slab.twist.velocity = cap(slab.twist.velocity + side * (0.2 + Math.random() * 0.1) * force)
+      slab.twist.velocity = cap(slab.twist.velocity + side * (0.1 + Math.random() * 0.05) * force)
       dirty = true
     }
 
@@ -369,7 +374,13 @@ export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
         slab.mesh.rotation.x = slab.tiltX.value
         slab.mesh.rotation.y = slab.tiltY.value
         slab.mesh.rotation.z = facing + slab.twist.value
-        slab.mesh.material.color.copy(slab.base)
+        // Dimmed seats darken the slab itself (like the flat areas' dark overlay) instead of a flat layer on top.
+        const dimTarget = card.classList.contains('roll-loser') || card.classList.contains('eliminated') ? 1 : 0
+        if (slab.dim !== dimTarget) {
+          slab.dim = still ? dimTarget : Math.abs(dimTarget - slab.dim) < 0.01 ? dimTarget : slab.dim + (dimTarget - slab.dim) * Math.min(1, dt * 10)
+          dirty = true
+        }
+        slab.mesh.material.color.copy(slab.base).convertLinearToSRGB().lerp(DIM_COLOR, slab.dim * DIM_AMOUNT).convertSRGBToLinear()
       })
       if (!dirty) return
       dirty = false

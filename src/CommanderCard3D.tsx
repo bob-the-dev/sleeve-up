@@ -20,6 +20,7 @@ import {
   ShapeGeometry,
   type Texture,
   TextureLoader,
+  Vector3,
   WebGLRenderer,
 } from "three";
 import type { Commander } from "./scryfall";
@@ -55,6 +56,8 @@ const SLEEVE_GAP = 0.003;
 const SLEEVE_DEPTH = THICKNESS + 2 * SLEEVE_GAP;
 const FLIP_MS = 900;
 const FOV = 30;
+const KEY = 1.4;
+const KEY_POSITION = new Vector3(1.5, 2, 3);
 
 const hasWebGL = () => {
   if (typeof WebGLRenderingContext === "undefined") return false;
@@ -274,18 +277,20 @@ export default function CommanderCard3D({
 
     const scene = new Scene();
     const camera = new PerspectiveCamera(FOV, 1, 0.1, 20);
-    scene.add(new AmbientLight(0xffffff, 1.7));
-    const light = new DirectionalLight(0xffffff, 1.4);
-    light.position.set(1.5, 2, 3);
-    scene.add(light);
+    // Lambert shading divides by π: ambient plus the key light's share on a face-on card add up to π, so the art
+    // shows its own colors instead of being dimmed (tilting away from the light still shades it a little).
+    const light = new DirectionalLight(0xffffff, KEY);
+    light.position.copy(KEY_POSITION);
+    scene.add(light, new AmbientLight(0xffffff, Math.PI - KEY * KEY_POSITION.clone().normalize().z));
 
     const shape = roundedRect(CARD_W, CARD_H, CORNER);
     const sleeveShape = roundedRect(SLEEVE_W, SLEEVE_H, 0);
     const backTexture = cardBackTexture();
     const frontMaterial = new MeshStandardMaterial({
       color: 0x111314,
-      roughness: 0.42,
-      metalness: 0.08,
+      // Non-metallic and fairly rough, so no colored tint or broad white sheen washes out the art.
+      roughness: 0.6,
+      metalness: 0,
     });
     // The card's own back is never seen through the opaque sleeve back.
     const backMaterial = new MeshStandardMaterial({ color: 0x111314, roughness: 0.8 });
@@ -304,7 +309,7 @@ export default function CommanderCard3D({
       roughnessMap: roughnessTexture,
       color: 0xffffff,
       transparent: true,
-      opacity: 0.07,
+      opacity: 0.03,
       roughness: 0.45,
       metalness: 0,
       clearcoat: 0.3,

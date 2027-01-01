@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useReducer, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { brackets } from './brackets'
 import { loadCommanderHistory, saveCommanderHistory } from './commanderHistory'
 import { CommanderPicker } from './CommanderPicker'
@@ -21,6 +21,35 @@ import type { DemoFrame } from './demos'
 // three.js is only downloaded when the roll starts.
 const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
 const LifeSlabs3D = lazy(() => import('./LifeSlabs3D'))
+
+/**
+ * Each damage tracker is 40% of the row, so two fit fully; the rest are reached with the chevrons only (no scrolling).
+ * Past the first position the two fully visible trackers are centered, with the neighbors peeking in at the sides.
+ */
+const TRACKER_WIDTH = 0.4
+
+function TrackerCarousel({ count, children }: { count: number; children: ReactNode }) {
+  const [offset, setOffset] = useState(0)
+  const maxOffset = count * TRACKER_WIDTH > 1 ? count - 2 : 0
+  const shown = Math.min(offset, maxOffset)
+  return (
+    <div className="damage-tracker-list" style={{ '--offset': shown, '--centered': shown > 0 ? 1 : 0 } as CSSProperties}>
+      <div className="damage-tracker-viewport">
+        <div className="damage-tracker-track">{children}</div>
+      </div>
+      {shown > 0 && (
+        <button type="button" className="tracker-chevron tracker-chevron-prev" aria-label="Previous damage types" onClick={() => setOffset(shown - 1)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+        </button>
+      )}
+      {shown < maxOffset && (
+        <button type="button" className="tracker-chevron tracker-chevron-next" aria-label="More damage types" onClick={() => setOffset(shown + 1)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+        </button>
+      )}
+    </div>
+  )
+}
 
 function App() {
   return (
@@ -237,7 +266,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     const fill = (kind: DamageKind) =>
       kind === 'commander' ? shown.commander / LETHAL_COMMANDER_DAMAGE : kind === 'poison' ? shown.poison / LETHAL_POISON : 0
     return (
-      <div className="damage-trackers" style={{ '--kinds': kinds.length } as CSSProperties}>
+      <div className="damage-trackers">
+        <TrackerCarousel count={kinds.length}>
         {kinds.map((kind) => {
           const adjust = (amount: number) => dispatch({ type: 'adjust-damage', player: player.id, kind, amount })
           return (
@@ -246,7 +276,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 <svg className="life-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
               </LifeButton>
               <span className="tracker-value">
-                <span className="tracker-icon" aria-hidden="true">{damageIcons[kind]}</span>
                 <span className="tracker-count" aria-label={`${player.name} ${damageLabels[kind]}`}>{shown[kind]}</span>
               </span>
               <LifeButton className="tracker-step" label={`Remove ${damageLabels[kind]} from ${player.name}`} direction={-1} holdStep={kind === 'poison' ? 1 : undefined} onAdjust={adjust}>
@@ -255,6 +284,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
             </div>
           )
         })}
+        </TrackerCarousel>
         <div className="damage-life" aria-label={`${player.name} life total`}>{player.life}</div>
       </div>
     )
@@ -717,7 +747,6 @@ const damageLabels: Record<DamageKind, string> = {
 }
 
 // Placeholder icons until the real ones are designed.
-const damageIcons: Record<DamageKind, string> = { commander: 'A', combat: 'B', nonCombat: 'C', poison: 'D' }
 
 const eliminationLabels: Record<Elimination, string> = {
   life: 'Out',

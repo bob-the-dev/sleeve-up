@@ -63,6 +63,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .life-slabs canvas { display: block; }
 .has-slabs > .player-card { background-color: transparent; }
 .has-slabs > .player-card::before { display: none; }
+/* With slabs, dimmed seats darken the slab itself (LifeSlabs3D) rather than a flat overlay on top of it. */
+.has-slabs > .player-card.roll-loser, .has-slabs > .player-card.eliminated { box-shadow: none; border-color: transparent; }
 /* Strongest at the bottom center (from the player's point of view), fading out toward the top. */
 .player-card::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--grain) 0 0 / 10rem; mix-blend-mode: overlay; -webkit-mask-image: radial-gradient(ellipse 80% 75% at 50% 100%, #000 0%, rgb(0 0 0 / .5) 45%, transparent 100%); mask-image: radial-gradient(ellipse 80% 75% at 50% 100%, #000 0%, rgb(0 0 0 / .5) 45%, transparent 100%); }
 .player-card.active { width: min(100%, calc((100cqh - var(--board-gap)) / 2)); }
@@ -89,7 +91,6 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .life-zone-minus { left: 0; }
 .life-zone-plus { right: 0; }
 .player-card.active .life-zone { width: 50%; align-items: flex-end; padding-bottom: .7875rem; }
-.life-zone:hover { background: rgb(255 255 255 / .08); }
 /* Same size on every card (based on the board, not the card); fits three digits in the active square. */
 /* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
 .life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc((100cqh - var(--board-gap)) / 2 * .3857), calc((100cqw - var(--board-gap)) / 2 * .5)); line-height: 1; white-space: nowrap; }
@@ -116,7 +117,6 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .undo.demo-undo { border-color: var(--yellow); color: var(--yellow); box-shadow: 0 0 0 .2rem var(--yellow); opacity: 1; }
 /* Damage menu. The sword opens it with this player as the source; it sits centered on the area's bottom edge, above the life zones. */
 .damage-open { position: absolute; z-index: 2; bottom: .35rem; left: 50%; transform: translateX(-50%); width: 2.25rem; height: 2.25rem; padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
-.damage-open:hover { background: rgb(17 19 20 / .5); }
 .damage-open svg, .damage-close svg, .player-out svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* While open, the X replaces the sword at the center of the board, filled with the source's seat color. */
 .damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 3rem; height: 3rem; padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
@@ -126,20 +126,38 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .damage-close.seat-3 { background: var(--seat-3); color: var(--seat-ink-3); }
 .damage-close.seat-4 { background: var(--seat-4); color: var(--seat-ink-4); }
 .player-card.damage-source { border-color: var(--white); }
+/* On a 3D slab the outline is drawn inside its flat top instead of around the (larger) layout box. */
+.has-slabs > .player-card.damage-source { border-color: transparent; }
+.has-slabs > .player-card.damage-source::after { content: ""; position: absolute; inset: calc(.75rem - 2px); border: 2px solid var(--white); border-radius: .375rem; pointer-events: none; }
 /* Tracker columns (A commander, B combat, C non-combat, D poison; only C and D off turn) fill the area below the name; a thin life strip runs underneath. */
-.damage-trackers { position: absolute; inset: 1.35rem .15rem .15rem; display: grid; grid-template: minmax(0, 1fr) auto / repeat(var(--kinds, 4), minmax(0, 1fr)); gap: .25rem; }
+.damage-trackers { position: absolute; inset: 1.35rem .15rem .15rem; display: flex; flex-direction: column; gap: .25rem; }
+/* A carousel: each tracker takes 40% of the area's width, and the track only moves with the chevrons (it never scrolls).
+   Past the first position it shifts by whole trackers, less half the spare 20%, so the two fully visible ones sit centered. */
+.damage-tracker-list { --gap: .25rem; position: relative; flex: 1; min-height: 0; }
+.damage-tracker-viewport { height: 100%; overflow: clip; }
+.damage-tracker-track { height: 100%; display: flex; gap: var(--gap); transform: translateX(calc(-1 * (var(--offset) * (40% + var(--gap)) - var(--centered) * (10% - var(--gap) / 2)))); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
+.damage-tracker-track > .damage-tracker { flex: 0 0 40%; }
+.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: 1.75rem; height: 1.75rem; padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: var(--black); color: var(--white); display: flex; align-items: center; justify-content: center; }
+.tracker-chevron svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.tracker-chevron-prev { left: 0; }
+.tracker-chevron-next { right: 0; }
+/* On a slab the list sits .9rem in from the area; the chevrons move out to just inside the tile's visible edge. */
+.has-slabs .tracker-chevron-prev { left: -.4rem; }
+.has-slabs .tracker-chevron-next { right: -.4rem; }
+/* The 3D slab's flat top is inset by its bevel (8px), so the trackers move in to stay on it, inside the damage-source outline. */
+.has-slabs .damage-trackers { inset: 1.6rem .9rem .9rem; }
+.has-slabs .player-label { top: .55rem; left: .9rem; width: calc(100% - 1.8rem); }
+.has-slabs .player-1 .player-label, .has-slabs .player-3 .player-label { left: auto; right: .9rem; }
 /* Commander damage (Black) and poison (green) fill their panel from the bottom, with a sharp edge, in proportion to lethal (21 and 10). */
 @property --fill { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 .damage-tracker { --fill-color: transparent; min-height: 0; display: flex; flex-direction: column; align-items: stretch; border-radius: 6px; background: linear-gradient(to top, var(--fill-color) var(--fill), rgb(17 19 20 / .18) var(--fill)); transition: --fill .25s ease-out; }
 .tracker-commander { --fill-color: rgb(17 19 20 / .85); }
 .tracker-poison { --fill-color: #2f9e44; }
 .tracker-step { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; display: flex; align-items: center; justify-content: center; }
-.tracker-step:hover { background: rgb(255 255 255 / .08); }
 .tracker-step .life-icon { width: 1rem; height: 1rem; }
 .tracker-value { display: flex; flex-direction: column; align-items: center; gap: .1rem; color: var(--white); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 .25rem; }
 .tracker-count { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: 1.15rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-variant-numeric: tabular-nums; }
-.tracker-icon { width: 1rem; height: 1rem; border-radius: 50%; border: 1px solid currentColor; display: flex; align-items: center; justify-content: center; font-size: .55rem; font-weight: 700; opacity: .8; }
-.damage-life { grid-column: 1 / -1; padding: .1rem 0; border-radius: 4px; background: rgb(17 19 20 / .3); color: var(--white); font-size: .62rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.damage-life { padding: .1rem 0; border-radius: 4px; background: rgb(17 19 20 / .3); color: var(--white); font-size: .62rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 /* Eliminated players dim like roll losers and show a skull with the reason on their bottom edge; ± still work for corrections. */
 .player-card.eliminated { box-shadow: inset 0 0 0 100rem rgb(17 19 20 / .6); }
 .eliminated .player-label { opacity: .5; }
@@ -440,7 +458,7 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
   .roll-value, .commander-3d { transition: none; }
   .commander-zoom-backdrop, .commander-swap { animation: none; }
   .undo-toast { animation: none; }
-  .damage-tracker { transition: none; }
+  .damage-tracker, .damage-tracker-track { transition: none; }
   .commander-peek { transition: none; }
   .commander-zoom-slot { transition: none; }
   .setup-switch input, .setup-switch input::after { transition: none; }
