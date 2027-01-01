@@ -27,7 +27,7 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-const FULL_REVEAL = 1400 + 3 * 600
+const FULL_REVEAL = 1000 + 3 * 600
 
 function demoStatus(scenario: string, status: 'ready' | 'error') {
   const iframe = document.querySelector('iframe')
@@ -710,6 +710,29 @@ it('ends the game and shows the play by play', async () => {
   await user.click(screen.getByRole('button', { name: /continue/i }))
   expect(screen.getByRole('heading', { name: "Who's playing?" })).toBeInTheDocument()
   expect(screen.getByLabelText('Seat 1 name')).toHaveValue('')
+})
+
+it('starts a rematch with the same pod and settings, straight to the roll', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  vi.spyOn(Math, 'random').mockReturnValueOnce(0.99).mockReturnValueOnce(0.2).mockReturnValueOnce(0.1).mockReturnValueOnce(0.3)
+  render(<App />)
+  await startGame(user)
+  for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: /decrease player 2 life/i }))
+  await endGame(user)
+
+  await user.click(screen.getByRole('button', { name: /rematch/i }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByText('Bracket 2')).toBeInTheDocument()
+  await act(async () => vi.advanceTimersByTime(FULL_REVEAL))
+  await user.click(screen.getByRole('button', { name: /start game/i }))
+  expect(screen.getByLabelText('Player 2 life total')).toHaveTextContent('40')
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+
+  const ended: GameState = { ...newGame(), phase: 'ended', bracket: 3, palette: 5, damageTracking: false, players: newGame().players.map((player) => ({ ...player, name: `P${player.id}`, life: 12, color: '#123456' })) }
+  const rematch = gameReducer(ended, { type: 'rematch', rolls: [3, 20, 5, 7] })
+  expect(rematch).toMatchObject({ phase: 'roll', bracket: 3, palette: 5, damageTracking: false, activePlayer: 1, log: [] })
+  expect(rematch.players.map((player) => [player.name, player.life, player.color])).toEqual(ended.players.map((player) => [player.name, 40, '#123456']))
+  expect(gameReducer({ ...ended, phase: 'game' }, { type: 'rematch', rolls: [3, 20, 5, 7] }).phase).toBe('game')
 })
 
 it('resumes a game in progress after a reload, until it ends', async () => {

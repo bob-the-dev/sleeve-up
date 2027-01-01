@@ -1,60 +1,31 @@
-import { useEffect, useRef, useState } from "react";
 import {
-  AmbientLight,
   CanvasTexture,
   Color,
-  DirectionalLight,
   EquirectangularReflectionMapping,
   IcosahedronGeometry,
-  Matrix4,
-  Mesh,
-  MeshBasicMaterial,
   MeshPhysicalMaterial,
   NoColorSpace,
-  PerspectiveCamera,
-  PlaneGeometry,
-  Quaternion,
-  Scene,
   Triangle,
   Vector3,
-  WebGLRenderer,
 } from "three";
-import { hasWebGL } from "./webgl";
 
-type Props = {
-  /** The face that ends up on top. */
-  value: number;
-  /** Milliseconds after mounting before the die is thrown. */
-  delay: number;
-  /** How long the throw takes, from leaving the player's hand to resting on its result (ms). */
-  duration: number;
-  /** Reduced motion: the die lies still on its result from the start. */
-  still: boolean;
-  /**
-   * The die's body (#rrggbb): the first color is the base, any others are blotted through it like a swirl die,
-   * continuously across the faces.
-   */
-  colors: readonly string[];
-};
+/** The d20's look and shape, shared by every 3D die. The die has circumradius 1 before rounding. */
 
-const FOV = 30;
-/** The canvas is three times the die box, so the throw has room around the resting die (radius 1). */
-const VIEW_HALF = 3;
 const COLUMNS = 5;
 const ROWS = 4;
 const CELL = 256;
 /** Faces are equilateral: a cell is as tall as the triangle, so the numbers are not stretched. */
 const CELL_H = Math.round(CELL * Math.sqrt(3) / 2);
 /** Distance from the center to a face: the die rests on the table this far below its center. */
-const INRADIUS = 0.7947;
+export const INRADIUS = 0.7947;
+/** Center to the farthest (rounded) corner, measured from `d20Geometry()`: the die is twice this across. */
+export const CIRCUMRADIUS = 0.864;
 /** Each face is split into (DETAIL + 1)² triangles, so the rounded edges and corners are smooth. */
 const DETAIL = 10;
 /** How sharp the edges are: lower is rounder (a sphere at 1, the flat icosahedron at infinity). */
 const SHARPNESS = 11;
 
-const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
-
-type Face = { normal: Vector3; up: Vector3; corners: [Vector3, Vector3, Vector3] };
+export type Face = { normal: Vector3; up: Vector3; corners: [Vector3, Vector3, Vector3] };
 
 /**
  * A d20 with rounded edges and corners, and one texture cell per face. Each face's first corner maps to the top of
@@ -64,7 +35,7 @@ type Face = { normal: Vector3; up: Vector3; corners: [Vector3, Vector3, Vector3]
  * The surface is a smooth maximum over the 20 face planes: flat in the middle of each face, rounding off toward the
  * edges. A subdivided icosahedron keeps its triangles in face order, so each belongs to one numbered face.
  */
-function d20Geometry() {
+export function d20Geometry() {
   const flat = new IcosahedronGeometry(1, 0);
   const flatPosition = flat.getAttribute("position");
   const faces: Face[] = [];
@@ -127,8 +98,7 @@ function d20Geometry() {
   }
   position.needsUpdate = normal.needsUpdate = uv.needsUpdate = true;
   geometry.computeBoundingSphere();
-  const faceOf = (value: number) => faces[values.indexOf(value)];
-  return { geometry, faceOf };
+  return { geometry, faces, values };
 }
 
 /** Draws every face's number in its cell. */
@@ -185,7 +155,7 @@ function engravingTexture() {
 }
 
 /** A soft studio to reflect: a dark room with a wide bright window and a few smaller lights, as an equirectangular map. */
-function studioTexture() {
+export function studioTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 256;
@@ -267,7 +237,7 @@ diffuseColor.rgb *= mix(dieColor, vec3(0.015), dieEngraved);`,
   material.customProgramCacheKey = () => `d20-blots-${Math.min(blots.length, MAX_BLOTS)}`;
 }
 
-function shadowTexture() {
+export function shadowTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d")!;
@@ -279,127 +249,49 @@ function shadowTexture() {
   return new CanvasTexture(canvas);
 }
 
-/** The rotation that turns the result face toward the viewer, with its number upright and a slight natural twist. */
-function restingRotation(face: Face) {
-  const right = new Vector3().crossVectors(face.up, face.normal);
-  const basis = new Matrix4().makeBasis(right, face.up, face.normal).transpose();
-  const twist = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), (Math.random() - 0.5) * 0.6);
-  return twist.multiply(new Quaternion().setFromRotationMatrix(basis));
+/**
+ * The die's material: the first color is the body, any others are blotted through it like a swirl die. Metallic with a
+ * light clear coat; the numbers are black and etched in.
+ */
+export function d20Material(colors: readonly string[]) {
+  const [base, ...blots] = colors.map((hex) => new Color(hex));
+  const surface = surfaceTexture();
+  const engraving = engravingTexture();
+  const material = new MeshPhysicalMaterial({
+    map: surface,
+    roughness: 1,
+    roughnessMap: surface,
+    metalness: 0.75,
+    metalnessMap: surface,
+    bumpMap: engraving,
+    bumpScale: 3,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.15,
+    envMapIntensity: 1.6,
+  });
+  blotShader(material, base, blots);
+  const dispose = () => {
+    material.dispose();
+    surface.dispose();
+    engraving.dispose();
+  };
+  return { material, dispose };
 }
 
-/**
- * A d20 thrown onto the player's area: it flies in from the player's side, tumbles and bounces, and comes to rest
- * on the given result. The result is decided beforehand; the throw only shows it.
- */
-export default function D20Die3D({ value, delay, duration, still, colors }: Props) {
-  const host = useRef<HTMLDivElement>(null);
-  const [webgl] = useState(hasWebGL);
-  const colorKey = colors.join(" ");
-
-  useEffect(() => {
-    const element = host.current;
-    if (!webgl || !element) return;
-
-    const renderer = new WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    element.appendChild(renderer.domElement);
-    const scene = new Scene();
-    const camera = new PerspectiveCamera(FOV, 1, 0.1, 40);
-    camera.position.z = VIEW_HALF / Math.tan((FOV / 2) * (Math.PI / 180));
-    const studio = studioTexture();
-    scene.environment = studio;
-    const light = new DirectionalLight(0xffffff, 2);
-    light.position.set(-2, 3, 5);
-    scene.add(light, new AmbientLight(0xffffff, 0.5));
-
-    const { geometry, faceOf } = d20Geometry();
-    const [base, ...blots] = colorKey.split(" ").map((hex) => new Color(hex));
-    const surface = surfaceTexture();
-    const engraving = engravingTexture();
-    const material = new MeshPhysicalMaterial({
-      map: surface,
-      roughness: 1,
-      roughnessMap: surface,
-      metalness: 0.75,
-      metalnessMap: surface,
-      bumpMap: engraving,
-      bumpScale: 3,
-      clearcoat: 0.5,
-      clearcoatRoughness: 0.15,
-      envMapIntensity: 1.6,
-    });
-    blotShader(material, base, blots);
-    const die = new Mesh(geometry, material);
-    const shadowMap = shadowTexture();
-    const shadowMaterial = new MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
-    const shadowGeometry = new PlaneGeometry(2.4, 2.4);
-    const shadow = new Mesh(shadowGeometry, shadowMaterial);
-    shadow.position.z = -INRADIUS;
-    scene.add(shadow, die);
-
-    const rest = restingRotation(faceOf(value));
-    const spinAxis = new Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
-    const spinAngle = Math.PI * (4 + Math.random() * 2);
-    const fromX = (Math.random() - 0.5) * 1.6;
-    const spin = new Quaternion();
-
-    /** Places the die at a point of its throw, from 0 (leaving the hand) to 1 (at rest). */
-    const place = (t: number) => {
-      const eased = easeOutCubic(t);
-      // Three bounces, each lower than the last; the height is toward the viewer.
-      const height = 2.2 * (1 - t) ** 2 * Math.abs(Math.cos(Math.PI * 3 * t ** 0.85));
-      die.position.set(fromX * (1 - eased), -1.6 * (1 - eased), height);
-      spin.setFromAxisAngle(spinAxis, spinAngle * (1 - eased));
-      die.quaternion.copy(rest).multiply(spin);
-      shadow.position.x = die.position.x + height * 0.15;
-      shadow.position.y = die.position.y - height * 0.2;
-      shadow.scale.setScalar(1 + height * 0.35);
-      shadowMaterial.opacity = 1 / (1 + height * 0.8);
-    };
-
-    const render = () => renderer.render(scene, camera);
-    const resize = () => {
-      // The canvas is three times the die's box (see .roll-die canvas).
-      const width = element.clientWidth * 3;
-      const height = element.clientHeight * 3;
-      if (width === 0 || height === 0) return;
-      renderer.setSize(width, height, false);
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      render();
-    };
-
-    let done = still;
-    if (still) place(1);
-    else die.visible = shadow.visible = false;
-    const observer = new ResizeObserver(resize);
-    observer.observe(element);
-    resize();
-
-    if (!still) {
-      const startedAt = performance.now() + delay;
-      renderer.setAnimationLoop((now) => {
-        if (now < startedAt) return;
-        die.visible = shadow.visible = true;
-        const t = Math.min(1, (now - startedAt) / duration);
-        place(t);
-        render();
-        if (t === 1 && !done) {
-          done = true;
-          renderer.setAnimationLoop(null);
-        }
-      });
-    }
-
-    return () => {
-      renderer.setAnimationLoop(null);
-      observer.disconnect();
-      for (const disposable of [geometry, material, surface, engraving, studio, shadowMap, shadowMaterial, shadowGeometry]) disposable.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
-      renderer.domElement.remove();
-    };
-  }, [webgl, value, delay, duration, still, colorKey]);
-
-  return webgl ? <div className="roll-die" ref={host} aria-hidden="true" /> : null;
+/** The flat icosahedron as unique corners and outward (counter-clockwise) faces, for collision shapes. */
+export function icosahedronHull() {
+  const geometry = new IcosahedronGeometry(1, 0);
+  const position = geometry.getAttribute("position");
+  const vertices: Vector3[] = [];
+  const faces: number[][] = [];
+  for (let face = 0; face < position.count / 3; face++) {
+    faces.push([0, 1, 2].map((corner) => {
+      const point = new Vector3().fromBufferAttribute(position, face * 3 + corner);
+      let index = vertices.findIndex((vertex) => vertex.distanceToSquared(point) < 1e-6);
+      if (index < 0) index = vertices.push(point) - 1;
+      return index;
+    }));
+  }
+  geometry.dispose();
+  return { vertices, faces };
 }

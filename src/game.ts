@@ -138,6 +138,8 @@ export type GameAction =
   | { type: 'close-damage'; at?: string }
   | { type: 'end-game' }
   | { type: 'new-game' }
+  /** Play again with the same pod, commanders, colors, bracket and Rule 0: straight to a fresh roll for the first player. */
+  | { type: 'rematch'; rolls: number[] }
 
 export function newGame(): GameState {
   return {
@@ -322,6 +324,20 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case 'new-game':
       if (state.phase !== 'ended') return state
       return newGame()
+    case 'rematch': {
+      if (state.phase !== 'ended' || !isValidRoll(action.rolls, state.players.length)) return state
+      const fresh = newGame()
+      return {
+        ...fresh,
+        phase: 'roll',
+        palette: state.palette,
+        bracket: state.bracket,
+        damageTracking: state.damageTracking,
+        players: state.players.map((player) => ({ ...player, life: fresh.players[player.id]?.life ?? 40 })),
+        rolls: action.rolls,
+        activePlayer: highestRoll(action.rolls),
+      }
+    }
   }
 }
 

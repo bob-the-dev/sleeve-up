@@ -15,6 +15,7 @@ import { clickedControlLabel, copyDebugLog, downloadDebugLog, installDebugConsol
 import { loadSavedGame, saveGame } from './savedGame'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
 import { colorDistance, identityColors } from './colorSuggestions'
+import { hasWebGL } from './webgl'
 import { paletteColor, palettes, paletteStyle, seatColors } from './palettes'
 import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander } from './scryfall'
 import { TileColorPicker } from './TileColorPicker'
@@ -24,7 +25,7 @@ import type { DemoFrame } from './demos'
 // three.js is only downloaded when the roll starts.
 const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
 const LifeSlabs3D = lazy(() => import('./LifeSlabs3D'))
-const D20Die3D = lazy(() => import('./D20Die3D'))
+const DiceTray3D = lazy(() => import('./DiceTray3D'))
 
 /**
  * Each damage tracker is 40% of the row, so two fit fully; the rest are reached with the chevrons only (no scrolling).
@@ -70,11 +71,15 @@ export function DemoApp({ frame, onCardReady }: { frame: DemoFrame; onCardReady:
 const prefersReducedMotion = () =>
   typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** Delay before the first roll is revealed, then between reveals (ms). Each seat's d20 is thrown so it lands on its reveal. */
-const FIRST_REVEAL = 1400
-const THROW_MS = 1200
-const TOAST_DURATION = 2500
+/** Without 3D dice: delay before the first roll is revealed, then between reveals (ms). */
+const FIRST_REVEAL = 1000
 const REVEAL_INTERVAL = 600
+/** With 3D dice: once every die has come to rest, a short pause, then one seat's die is placed every interval (ms). */
+const DICE_REVEAL_PAUSE = 300
+const DICE_REVEAL_INTERVAL = 450
+/** If the dice never report that they settled (e.g. a lost WebGL context), reveal anyway after this long (ms). */
+const DICE_TIMEOUT = 5000
+const TOAST_DURATION = 2500
 /** Delay before the first commander card flips face up, then between seats (ms). */
 const CARD_FLIP_DELAY = 300
 const CARD_FLIP_STAGGER = 150
@@ -128,6 +133,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [revealed, setRevealed] = useState(0)
   // Bumped on every reroll, so each die is thrown again even when its result is the same.
   const [throwCount, setThrowCount] = useState(0)
+  const [diceTray] = useState(hasWebGL)
+  const [diceSettled, setDiceSettled] = useState(false)
   const [scramble, setScramble] = useState<number[]>([])
   // The seat whose menu opened the commander change dialog, while it is open.
   const [changingSeat, setChangingSeat] = useState<number | null>(null)
@@ -166,20 +173,25 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   }, [incompleteCommander])
 
   // Scramble every unrevealed d20, then reveal the results one seat at a time.
+  // Thrown 3D dice are revealed only once they have all come to rest.
   useEffect(() => {
     if (!game.rolls || reduceMotion || game.phase !== 'roll') return
-    const scrambler = setInterval(() => setScramble(rollD20s(game.players.length)), 70)
+    if (diceTray && !diceSettled) {
+      const timeout = setTimeout(() => setDiceSettled(true), DICE_TIMEOUT)
+      return () => clearTimeout(timeout)
+    }
+    const scrambler = diceTray ? undefined : setInterval(() => setScramble(rollD20s(game.players.length)), 70)
     const reveals = game.rolls.map((_, index, rolls) =>
       setTimeout(() => {
         setRevealed(index + 1)
         if (index === rolls.length - 1) clearInterval(scrambler)
-      }, FIRST_REVEAL + index * REVEAL_INTERVAL),
+      }, diceTray ? DICE_REVEAL_PAUSE + index * DICE_REVEAL_INTERVAL : FIRST_REVEAL + index * REVEAL_INTERVAL),
     )
     return () => {
       clearInterval(scrambler)
       reveals.forEach(clearTimeout)
     }
-  }, [game.rolls, game.phase, game.players.length, reduceMotion])
+  }, [game.rolls, game.phase, game.players.length, reduceMotion, diceTray, diceSettled])
 
   useEffect(() => {
     if (!demoFrame) saveGame(game)
@@ -218,12 +230,22 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   }
 
   if (game.phase === 'ended') {
-    return <GameSummary game={game} onNewGame={() => {
+    const resetRoll = () => {
+      setTurnControl(null)
+      setRevealed(0)
+      setDiceSettled(false)
+    }
+    return <GameSummary game={game} onRematch={() => {
+      resetRoll()
+      setThrowCount((count) => count + 1)
+      dispatch({ type: 'rematch', rolls: rollD20s(game.players.length) })
+    }} onNewGame={() => {
       setBracket(null)
       setChoosingPalette(true)
       setDamageTracking(true)
       setTurnControl(null)
       setRevealed(0)
+      setDiceSettled(false)
       const history = loadNameHistory()
       setNameHistory(history)
       setNames(defaultNames(history, game.players.length))
@@ -310,9 +332,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     }
     const pending = inGame ? openLifeChange(game.log, player.id, now) : null
     const relevantCommander = player.commanders.find((commander) => !isBackground(commander))
-    const dieColor = seatColors(game.palette, game.players.map((seat) => seat.color))[player.id]
-    // The die is the tile color, blotted with the command zone's color identity (colors too close to the tile are left out).
-    const dieColors = [dieColor, ...identityColors(player.commanders).map((color) => color.hex).filter((hex) => colorDistance(hex, dieColor) > 90)]
 
     return (
       <article className={className} key={player.id} aria-label={player.name} aria-current={isActive ? 'true' : undefined}>
@@ -327,9 +346,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 <span className="life-total" aria-label={`${player.name} roll`}>
                   {player.id < shownRolls ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
                 </span>
-                <Suspense fallback={null}>
-                  <D20Die3D key={throwCount} value={game.rolls[player.id]} delay={FIRST_REVEAL + player.id * REVEAL_INTERVAL - THROW_MS} duration={THROW_MS} still={reduceMotion} colors={dieColors} />
-                </Suspense>
+                {diceTray && (
+                  // Where this seat's die is placed (the dice are drawn by the tray); the marker is its player's "up".
+                  <div className="roll-die" data-die-seat={player.id} aria-hidden="true">
+                    <span className="roll-die-up" />
+                  </div>
+                )}
                 {isWinner && <span className="roll-label">Goes first</span>}
               </div>
               <Suspense fallback={<div className="commander-3d" />}>
@@ -406,6 +428,23 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
             <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} onActive={setSlabs} />
           </Suspense>
           {game.players.map(renderPlayer)}
+          {game.phase === 'roll' && game.rolls && diceTray && (
+            <Suspense fallback={null}>
+              <DiceTray3D
+                key={throwCount}
+                rolls={game.rolls}
+                colors={game.players.map((player) => {
+                  const tile = seatColors(game.palette, game.players.map((seat) => seat.color))[player.id]
+                  // The tile color, blotted with the command zone's color identity (colors too close to the tile are left out).
+                  return [tile, ...identityColors(player.commanders).map((color) => color.hex).filter((hex) => colorDistance(hex, tile) > 90)]
+                })}
+                revealed={shownRolls}
+                onSettled={() => setDiceSettled(true)}
+                still={reduceMotion}
+                dimmed={game.players.map((player) => rollDone && player.id !== game.activePlayer)}
+              />
+            </Suspense>
+          )}
           {damageSource && (
             <button
               className={`damage-close seat-${damageSource.id + 1}`}
@@ -474,6 +513,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               aria-label="Reroll for first player"
               onClick={() => {
                 setRevealed(0)
+                setDiceSettled(false)
                 setThrowCount((count) => count + 1)
                 dispatch({ type: 'reroll', rolls: rollD20s(game.players.length) })
               }}
@@ -864,7 +904,7 @@ function groupByTurn(log: GameEvent[]): TurnGroup[] {
 const formatTime = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
-function GameSummary({ game, onNewGame }: { game: GameState; onNewGame: () => void }) {
+function GameSummary({ game, onNewGame, onRematch }: { game: GameState; onNewGame: () => void; onRematch: () => void }) {
   const name = (id: number) => game.players[id].name
   const groups = groupByTurn(game.log)
   const losses = eliminationDetails(game)
@@ -896,9 +936,14 @@ function GameSummary({ game, onNewGame }: { game: GameState; onNewGame: () => vo
               </li>
             })}
           </ul>
-          <button className="primary-button" type="button" onClick={onNewGame}>
-            New game <span aria-hidden="true">→</span>
-          </button>
+          <div className="summary-actions">
+            <button className="primary-button" type="button" onClick={onRematch}>
+              Rematch <span aria-hidden="true">↻</span>
+            </button>
+            <button className="secondary-button" type="button" onClick={onNewGame}>
+              New game <span aria-hidden="true">→</span>
+            </button>
+          </div>
           <button className="debug-download" type="button" onClick={downloadDebugLog}>
             Download debug log (JSON)
           </button>
