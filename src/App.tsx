@@ -91,6 +91,12 @@ const TOAST_DURATION = 2500
 /** In game, each commander card peeks in from the screen corner nearest its seat, tilted by this many degrees. */
 const PEEK_TILT = 8
 // Seen from the player, seat 1 and 3's screen corner is on their right, 2 and 4's on their left; seats 1 and 2 face the other way.
+/** The side of a seat's area nearest the board's center, from that player's view (the top seats are turned round). */
+/** How far each seat's roll card strays from its target spot, at most this far either way on each axis (vmin). */
+const CARD_NUDGE = 2
+const cardNudges = (count: number) =>
+  Array.from({ length: count }, () => ({ '--nudge-x': `${((Math.random() * 2 - 1) * CARD_NUDGE).toFixed(2)}vmin`, '--nudge-y': `${((Math.random() * 2 - 1) * CARD_NUDGE).toFixed(2)}vmin` }) as CSSProperties)
+const centerSide = (seat: number) => (seat % 2 === 0 ? 'left' : 'right')
 const peekSide = (seat: number) => (seat % 2 === 0 ? 'right' : 'left')
 const peekAngle = (seat: number) => (seat < 2 ? 180 : 0) + (peekSide(seat) === 'right' ? PEEK_TILT : -PEEK_TILT)
 const defaultNames = (history: NameHistory, count: number) =>
@@ -147,6 +153,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [graceOver, setGraceOver] = useState<number | null>(null)
   // Roll cards drawn face up, by seat and slot ("0:0").
   const [readyCards, setReadyCards] = useState<ReadonlySet<string>>(() => new Set())
+  // Laid down with each new roll (not a reroll, so the cards don't jump).
+  const [nudges, setNudges] = useState<CSSProperties[]>([])
   const [scramble, setScramble] = useState<number[]>([])
   // The seat whose menu opened the commander change dialog, while it is open.
   const [changingSeat, setChangingSeat] = useState<number | null>(null)
@@ -291,6 +299,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       resetRoll()
       setThrowCount((count) => count + 1)
       dispatch({ type: 'rematch', rolls: rollD20s(game.players.length) })
+      setNudges(cardNudges(game.players.length))
     }} onNewGame={() => {
       setBracket(null)
       setChoosingPalette(true)
@@ -395,7 +404,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
             {relevantCommander && <span className="player-commander">{relevantCommander.name}</span>}
           </span>
           {game.phase === 'roll' && game.rolls ? (
-            <div className={player.id < shownRolls ? 'roll-reveal revealed' : 'roll-reveal'}>
+            <div className={`roll-reveal center-${centerSide(player.id)}${player.id < shownRolls ? ' revealed' : ''}`} style={nudges[player.id]}>
               <div className="roll-value">
                 <span className="life-total" aria-label={`${player.name} roll`}>
                   {player.id < shownRolls ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
@@ -877,6 +886,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 <button className="primary-button" type="button" autoFocus disabled={!loaded3D} onClick={() => {
                   dispatch({ type: 'confirm-rule-zero', damageTracking })
                   dispatch({ type: 'roll', rolls: rollD20s(game.players.length) })
+                  setNudges(cardNudges(game.players.length))
                 }}>
                   {loaded3D ? <>Roll for first player <span aria-hidden="true">→</span></> : 'Setting the table…'}
                 </button>

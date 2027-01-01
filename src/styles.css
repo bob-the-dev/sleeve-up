@@ -284,30 +284,36 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time. */
 /* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time.
    The 3D commander card slides in from off screen while the dice roll and rests near the area's top right corner
-   (from the player's view); each revealed die is placed at the area's leading edge. */
+   (from the player's view); each revealed die is placed at the area's outer edge. */
 .roll-reveal {
   /* Life-size: the sleeved card is 68mm wide on an iPhone 14 (about 6.04 CSS px per mm), so it overflows its seat.
      The 3D card uses 1/1.06 of its slot's width and 1/1.04 of its height (FIT in CommanderCard3D.tsx), room to sway.
-     Its top and right edges sit 10% of the screen's short side (the phone's width) inside the area's. */
+     Its top edge and the side nearest the board's center sit 5% of the screen's short side (the phone's width) inside the
+     area's, nudged per player by --nudge-x/--nudge-y (set by App, up to ±2vmin). */
   --card-w: 411px;
   --card-h: calc(var(--card-w) * 91 / 66);
   --slot-w: calc(var(--card-w) * 1.06);
   --slot-h: calc(var(--card-h) * 1.04);
-  --card-inset: calc(10vmin - .25rem - 2px);
+  --card-inset: calc(5vmin - .25rem - 2px);
   --die-w: min(151px, (100cqh - var(--board-gap)) / 2 * .84);
   --die-space: calc(var(--die-w) + 1.5rem);
   position: relative; height: 100%; width: 100%;
 }
 .roll-value { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: left .55s cubic-bezier(.2, .8, .2, 1), transform .55s cubic-bezier(.2, .8, .2, 1); }
-.commander-3d { position: absolute; top: calc(var(--card-inset) - (var(--slot-h) - var(--card-h)) / 2); right: calc(var(--card-inset) - (var(--slot-w) - var(--card-w)) / 2); animation: card-slide-in 1.4s cubic-bezier(.2, .8, .2, 1) both; }
+.commander-3d { --card-side: calc(var(--card-inset) - (var(--slot-w) - var(--card-w)) / 2 + var(--nudge-x, 0px)); position: absolute; top: calc(var(--card-inset) - (var(--slot-h) - var(--card-h)) / 2 + var(--nudge-y, 0px)); right: var(--card-side); animation: card-slide-in 1.4s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes card-slide-in { from { translate: 100vmax 0; } }
+@keyframes card-slide-in-left { from { translate: -100vmax 0; } }
+/* Cards keep to the side of the area nearest the board's center (from the player's view); the die takes the other side. */
+.roll-reveal.center-left .commander-3d { right: auto; left: var(--card-side); animation-name: card-slide-in-left; }
 .roll-reveal.revealed .roll-value { left: calc(var(--die-space) / 2); }
+.roll-reveal.revealed.center-left .roll-value { left: calc(100% - var(--die-space) / 2); }
 .commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; }
 .commander-3d canvas { display: block; position: absolute; inset: 0; }
-/* A partner or background fans out behind the first card. */
 /* Held off screen until the table is drawn and the dice are thrown. */
 .board:not(.throwing) .commander-3d { animation-play-state: paused; }
+/* A partner or background fans out behind the first card, away from the center. */
 .commander-3d.second { z-index: 0; transform: translateX(-12%) rotate(-4deg); animation-delay: .1s; }
+.roll-reveal.center-left .commander-3d.second { transform: translateX(12%) rotate(4deg); }
 .commander-3d img, .commander-3d-back { position: absolute; inset: 5% auto 5% 50%; height: 90%; aspect-ratio: 63 / 88; transform: translateX(-50%); border-radius: 5.3% / 3.8%; object-fit: cover; }
 .commander-3d-back { background: var(--app-bg); border: .15rem solid var(--yellow); }
 .roll-value { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; }
