@@ -23,6 +23,10 @@ export function identityColors(commanders: readonly Commander[]): ColorSuggestio
 
 const toHex = (channels: number[]) => `#${channels.map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('')}`
 const distance = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+const rgbOf = (hex: string) => [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16))
+
+/** Distance between two #rrggbb colors in RGB (0–441). */
+export const colorDistance = (a: string, b: string) => distance(rgbOf(a), rgbOf(b))
 
 /** The dictionary color nearest to a color, to name it. */
 export function nearestDictionaryColor(hex: string): ColorSuggestion {

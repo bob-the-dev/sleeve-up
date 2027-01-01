@@ -126,6 +126,8 @@ export type GameAction =
   | { type: 'confirm-bracket'; bracket: number }
   | { type: 'confirm-rule-zero'; damageTracking?: boolean }
   | { type: 'roll'; rolls: number[] }
+  /** The pod doesn't accept the roll: everyone rolls again, before the game starts. */
+  | { type: 'reroll'; rolls: number[] }
   | { type: 'start-game' }
   | { type: 'adjust-life'; player: number; amount: number; at?: string }
   | { type: 'pass-turn'; at?: string }
@@ -186,6 +188,9 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return { ...state, phase: 'roll', damageTracking: action.damageTracking ?? true }
     case 'roll':
       if (state.phase !== 'roll' || state.rolls || !isValidRoll(action.rolls, state.players.length)) return state
+      return { ...state, rolls: action.rolls, activePlayer: highestRoll(action.rolls) }
+    case 'reroll':
+      if (state.phase !== 'roll' || !state.rolls || !isValidRoll(action.rolls, state.players.length)) return state
       return { ...state, rolls: action.rolls, activePlayer: highestRoll(action.rolls) }
     case 'start-game':
       if (state.phase !== 'roll' || state.activePlayer === null) return state

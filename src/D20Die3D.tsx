@@ -4,19 +4,18 @@ import {
   CanvasTexture,
   Color,
   DirectionalLight,
-  EdgesGeometry,
+  EquirectangularReflectionMapping,
   IcosahedronGeometry,
-  LineBasicMaterial,
-  LineSegments,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
+  MeshPhysicalMaterial,
+  NoColorSpace,
   PerspectiveCamera,
   PlaneGeometry,
   Quaternion,
-  SRGBColorSpace,
   Scene,
+  Triangle,
   Vector3,
   WebGLRenderer,
 } from "three";
@@ -31,10 +30,11 @@ type Props = {
   duration: number;
   /** Reduced motion: the die lies still on its result from the start. */
   still: boolean;
-  /** The die's body: the player's tile color (#rrggbb). */
-  color: string;
-  /** The numbers: the tile's contrasting text color (#rrggbb). */
-  ink: string;
+  /**
+   * The die's body (#rrggbb): the first color is the base, any others are blotted through it like a swirl die,
+   * continuously across the faces.
+   */
+  colors: readonly string[];
 };
 
 const FOV = 30;
@@ -47,25 +47,33 @@ const CELL = 256;
 const CELL_H = Math.round(CELL * Math.sqrt(3) / 2);
 /** Distance from the center to a face: the die rests on the table this far below its center. */
 const INRADIUS = 0.7947;
+/** Each face is split into (DETAIL + 1)² triangles, so the rounded edges and corners are smooth. */
+const DETAIL = 10;
+/** How sharp the edges are: lower is rounder (a sphere at 1, the flat icosahedron at infinity). */
+const SHARPNESS = 11;
 
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
-type Face = { normal: Vector3; up: Vector3 };
+type Face = { normal: Vector3; up: Vector3; corners: [Vector3, Vector3, Vector3] };
 
 /**
- * A flat-faced icosahedron with one texture cell per face. Each face's first corner maps to the top of its cell,
- * so the number in the cell reads upright with that corner above it. Opposite faces add up to 21, like a real d20.
+ * A d20 with rounded edges and corners, and one texture cell per face. Each face's first corner maps to the top of
+ * its cell, so the number in the cell reads upright with that corner above it. Opposite faces add up to 21, like a
+ * real d20.
+ *
+ * The surface is a smooth maximum over the 20 face planes: flat in the middle of each face, rounding off toward the
+ * edges. A subdivided icosahedron keeps its triangles in face order, so each belongs to one numbered face.
  */
 function d20Geometry() {
-  const geometry = new IcosahedronGeometry(1, 0);
-  const position = geometry.getAttribute("position");
-  const uv = geometry.getAttribute("uv");
+  const flat = new IcosahedronGeometry(1, 0);
+  const flatPosition = flat.getAttribute("position");
   const faces: Face[] = [];
-  for (let face = 0; face < position.count / 3; face++) {
-    const [a, b, c] = [0, 1, 2].map((corner) => new Vector3().fromBufferAttribute(position, face * 3 + corner));
+  for (let face = 0; face < flatPosition.count / 3; face++) {
+    const [a, b, c] = [0, 1, 2].map((corner) => new Vector3().fromBufferAttribute(flatPosition, face * 3 + corner));
     const center = a.clone().add(b).add(c).divideScalar(3);
-    faces.push({ normal: center.clone().normalize(), up: a.clone().sub(center).normalize() });
+    faces.push({ normal: center.clone().normalize(), up: a.clone().sub(center).normalize(), corners: [a, b, c] });
   }
+  flat.dispose();
   const values: number[] = Array(faces.length).fill(0);
   let next = 1;
   faces.forEach((face, index) => {
@@ -75,43 +83,188 @@ function d20Geometry() {
     values[opposite] = 21 - next;
     next += 1;
   });
-  values.forEach((value, face) => {
-    const column = (value - 1) % COLUMNS;
-    const row = Math.floor((value - 1) / COLUMNS);
-    const left = column / COLUMNS;
-    const right = (column + 1) / COLUMNS;
-    const top = 1 - row / ROWS;
-    const bottom = 1 - (row + 1) / ROWS;
-    uv.setXY(face * 3, (left + right) / 2, top);
-    uv.setXY(face * 3 + 1, left, bottom);
-    uv.setXY(face * 3 + 2, right, bottom);
-  });
-  uv.needsUpdate = true;
+
+  const geometry = new IcosahedronGeometry(1, DETAIL);
+  const position = geometry.getAttribute("position");
+  const normal = geometry.getAttribute("normal");
+  const uv = geometry.getAttribute("uv");
+  const perFace = (DETAIL + 1) ** 2;
+  const direction = new Vector3();
+  const onFace = new Vector3();
+  const weights = new Vector3();
+  const gradient = new Vector3();
+  for (let vertex = 0; vertex < position.count; vertex++) {
+    const index = Math.floor(vertex / 3 / perFace);
+    const face = faces[index];
+    direction.fromBufferAttribute(position, vertex).normalize();
+
+    // The texture: where this direction meets the flat face, in that face's cell.
+    onFace.copy(direction).multiplyScalar(INRADIUS / direction.dot(face.normal));
+    Triangle.getBarycoord(onFace, ...face.corners, weights);
+    const value = values[index];
+    const left = ((value - 1) % COLUMNS) / COLUMNS;
+    const right = left + 1 / COLUMNS;
+    const top = 1 - Math.floor((value - 1) / COLUMNS) / ROWS;
+    const bottom = top - 1 / ROWS;
+    uv.setXY(
+      vertex,
+      weights.x * (left + right) / 2 + weights.y * left + weights.z * right,
+      weights.x * top + (weights.y + weights.z) * bottom,
+    );
+
+    // The surface: the p-norm of the distances to the face planes equals the inradius. Its gradient is the normal.
+    let sum = 0;
+    gradient.set(0, 0, 0);
+    for (const other of faces) {
+      const reach = Math.max(0, direction.dot(other.normal)) / INRADIUS;
+      sum += reach ** SHARPNESS;
+      gradient.addScaledVector(other.normal, reach ** (SHARPNESS - 1));
+    }
+    const radius = sum ** (-1 / SHARPNESS);
+    position.setXYZ(vertex, direction.x * radius, direction.y * radius, direction.z * radius);
+    gradient.normalize();
+    normal.setXYZ(vertex, gradient.x, gradient.y, gradient.z);
+  }
+  position.needsUpdate = normal.needsUpdate = uv.needsUpdate = true;
+  geometry.computeBoundingSphere();
   const faceOf = (value: number) => faces[values.indexOf(value)];
   return { geometry, faceOf };
 }
 
-function numbersTexture(color: string, ink: string) {
-  const canvas = document.createElement("canvas");
-  canvas.width = COLUMNS * CELL;
-  canvas.height = ROWS * CELL_H;
-  const context = canvas.getContext("2d")!;
-  context.fillStyle = color;
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = ink;
+/** Draws every face's number in its cell. */
+function drawNumbers(context: CanvasRenderingContext2D) {
   context.textAlign = "center";
   context.textBaseline = "middle";
   for (let value = 1; value <= 20; value++) {
     const x = ((value - 1) % COLUMNS + 0.5) * CELL;
     // The face's centroid sits two thirds down its cell.
     const y = (Math.floor((value - 1) / COLUMNS) + 0.64) * CELL_H;
-    context.font = `700 ${value === 20 || value === 1 ? 0.44 * CELL : 0.4 * CELL}px Blinker, Roboto, system-ui, sans-serif`;
+    context.font = `700 ${value === 20 || value === 1 ? 0.42 * CELL : 0.38 * CELL}px Blinker, Roboto, system-ui, sans-serif`;
     context.fillText(String(value), x, y);
-    if (value === 6 || value === 9) context.fillRect(x - 0.09 * CELL, y + 0.17 * CELL, 0.18 * CELL, 0.03 * CELL);
+    if (value === 6 || value === 9) context.fillRect(x - 0.09 * CELL, y + 0.16 * CELL, 0.18 * CELL, 0.03 * CELL);
   }
+}
+
+const atlasCanvas = () => {
+  const canvas = document.createElement("canvas");
+  canvas.width = COLUMNS * CELL;
+  canvas.height = ROWS * CELL_H;
+  return canvas;
+};
+
+/**
+ * The surface, as linear data. Red: 1 in the engraved numbers (painted black). Green: roughness (polished metal
+ * outside, rough paint inside). Blue: metalness (metal outside, none inside).
+ */
+function surfaceTexture() {
+  const canvas = atlasCanvas();
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "rgb(0, 72, 255)";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "rgb(255, 230, 0)";
+  drawNumbers(context);
   const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
+  texture.colorSpace = NoColorSpace;
+  texture.anisotropy = 4;
   return texture;
+}
+
+/** The engraving's depth: white surface, black grooves, softened so the grooves have sloped walls. */
+function engravingTexture() {
+  const canvas = atlasCanvas();
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.filter = `blur(${0.012 * CELL}px)`;
+  context.fillStyle = "#000000";
+  drawNumbers(context);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = NoColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** A soft studio to reflect: a dark room with a wide bright window and a few smaller lights, as an equirectangular map. */
+function studioTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const context = canvas.getContext("2d")!;
+  const sky = context.createLinearGradient(0, 0, 0, 256);
+  sky.addColorStop(0, "#7a7d80");
+  sky.addColorStop(0.5, "#3a3c3e");
+  sky.addColorStop(1, "#141516");
+  context.fillStyle = sky;
+  context.fillRect(0, 0, 512, 256);
+  const light = (x: number, y: number, w: number, h: number, alpha: number) => {
+    context.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+    context.filter = "blur(6px)";
+    context.fillRect(x, y, w, h);
+  };
+  light(150, 40, 160, 60, 1);
+  light(380, 70, 50, 90, 0.8);
+  light(20, 90, 40, 40, 0.6);
+  const texture = new CanvasTexture(canvas);
+  texture.mapping = EquirectangularReflectionMapping;
+  return texture;
+}
+
+const MAX_BLOTS = 3;
+
+/** Blots the die body with up to three extra colors using 3D noise on the die's own surface, and paints the numbers black. */
+function blotShader(material: MeshPhysicalMaterial, base: Color, blots: Color[]) {
+  const padded = [...blots, ...Array(MAX_BLOTS).fill(base)].slice(0, MAX_BLOTS);
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      dieBase: { value: base },
+      dieBlots: { value: padded },
+      dieBlotCount: { value: Math.min(blots.length, MAX_BLOTS) },
+    });
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vDiePosition;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvDiePosition = position;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+varying vec3 vDiePosition;
+uniform vec3 dieBase;
+uniform vec3 dieBlots[${MAX_BLOTS}];
+uniform int dieBlotCount;
+float dieHash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float dieNoise(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(dieHash(i), dieHash(i + vec3(1, 0, 0)), f.x), mix(dieHash(i + vec3(0, 1, 0)), dieHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(dieHash(i + vec3(0, 0, 1)), dieHash(i + vec3(1, 0, 1)), f.x), mix(dieHash(i + vec3(0, 1, 1)), dieHash(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
+float dieFbm(vec3 p) {
+  return 0.6 * dieNoise(p) + 0.28 * dieNoise(p * 2.1) + 0.12 * dieNoise(p * 4.3);
+}`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        `vec3 dieColor = dieBase;
+for (int i = 0; i < ${MAX_BLOTS}; i++) {
+  if (i >= dieBlotCount) break;
+  vec3 p = vDiePosition * 1.25 + vec3(float(i) * 7.3, float(i) * 3.1, float(i) * 5.7);
+  // Warp the lookup a little so blots swirl instead of forming round spots.
+  p += 0.7 * vec3(dieNoise(p + 11.0), dieNoise(p + 23.0), dieNoise(p + 37.0));
+  float blot = smoothstep(0.5, 0.56, dieFbm(p));
+  dieColor = mix(dieColor, dieBlots[i], blot);
+}
+float dieEngraved = texture2D(map, vMapUv).r;
+diffuseColor.rgb *= mix(dieColor, vec3(0.015), dieEngraved);`,
+      );
+  };
+  material.customProgramCacheKey = () => `d20-blots-${Math.min(blots.length, MAX_BLOTS)}`;
 }
 
 function shadowTexture() {
@@ -138,9 +291,10 @@ function restingRotation(face: Face) {
  * A d20 thrown onto the player's area: it flies in from the player's side, tumbles and bounces, and comes to rest
  * on the given result. The result is decided beforehand; the throw only shows it.
  */
-export default function D20Die3D({ value, delay, duration, still, color, ink }: Props) {
+export default function D20Die3D({ value, delay, duration, still, colors }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [webgl] = useState(hasWebGL);
+  const colorKey = colors.join(" ");
 
   useEffect(() => {
     const element = host.current;
@@ -152,18 +306,30 @@ export default function D20Die3D({ value, delay, duration, still, color, ink }: 
     const scene = new Scene();
     const camera = new PerspectiveCamera(FOV, 1, 0.1, 40);
     camera.position.z = VIEW_HALF / Math.tan((FOV / 2) * (Math.PI / 180));
-    const light = new DirectionalLight(0xffffff, 2.2);
+    const studio = studioTexture();
+    scene.environment = studio;
+    const light = new DirectionalLight(0xffffff, 2);
     light.position.set(-2, 3, 5);
-    scene.add(light, new AmbientLight(0xffffff, 1.1));
+    scene.add(light, new AmbientLight(0xffffff, 0.5));
 
     const { geometry, faceOf } = d20Geometry();
-    const numbers = numbersTexture(color, ink);
-    const material = new MeshStandardMaterial({ map: numbers, roughness: 0.35, metalness: 0, flatShading: true });
+    const [base, ...blots] = colorKey.split(" ").map((hex) => new Color(hex));
+    const surface = surfaceTexture();
+    const engraving = engravingTexture();
+    const material = new MeshPhysicalMaterial({
+      map: surface,
+      roughness: 1,
+      roughnessMap: surface,
+      metalness: 0.75,
+      metalnessMap: surface,
+      bumpMap: engraving,
+      bumpScale: 3,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.15,
+      envMapIntensity: 1.6,
+    });
+    blotShader(material, base, blots);
     const die = new Mesh(geometry, material);
-    const edges = new EdgesGeometry(geometry);
-    // Darker edges keep the die apart from a tile of the same color.
-    const edgeMaterial = new LineBasicMaterial({ color: new Color(color).multiplyScalar(0.35) });
-    die.add(new LineSegments(edges, edgeMaterial));
     const shadowMap = shadowTexture();
     const shadowMaterial = new MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
     const shadowGeometry = new PlaneGeometry(2.4, 2.4);
@@ -228,12 +394,12 @@ export default function D20Die3D({ value, delay, duration, still, color, ink }: 
     return () => {
       renderer.setAnimationLoop(null);
       observer.disconnect();
-      for (const disposable of [geometry, material, numbers, edges, edgeMaterial, shadowMap, shadowMaterial, shadowGeometry]) disposable.dispose();
+      for (const disposable of [geometry, material, surface, engraving, studio, shadowMap, shadowMaterial, shadowGeometry]) disposable.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [webgl, value, delay, duration, still, color, ink]);
+  }, [webgl, value, delay, duration, still, colorKey]);
 
   return webgl ? <div className="roll-die" ref={host} aria-hidden="true" /> : null;
 }

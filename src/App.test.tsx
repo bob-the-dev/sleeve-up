@@ -308,6 +308,27 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
 
+it('lets the pod reroll for the first player before starting', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  render(<App />)
+  await enterNames(user, seatNames)
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  await skipCommanders(user)
+  await user.click(screen.getByRole('radio', { name: 'Bracket 3: Clash' }))
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  await user.click(screen.getByRole('button', { name: /roll for first player/i }))
+  await act(() => vi.advanceTimersByTimeAsync(FULL_REVEAL))
+  expect(screen.getByRole('button', { name: /^Start game/ })).toBeInTheDocument()
+
+  vi.spyOn(Math, 'random').mockReturnValueOnce(0.2).mockReturnValueOnce(0.95).mockReturnValueOnce(0.5).mockReturnValueOnce(0.3)
+  await user.click(screen.getByRole('button', { name: 'Reroll for first player' }))
+  expect(screen.queryByRole('button', { name: /start game/i })).not.toBeInTheDocument()
+  await act(() => vi.advanceTimersByTimeAsync(FULL_REVEAL))
+  expect(screen.getByLabelText('Player 2 roll')).toHaveTextContent('20')
+  await user.click(screen.getByRole('button', { name: 'Start game, Player 2 goes first' }))
+  expect(screen.getByRole('article', { name: 'Player 2' })).toHaveAttribute('aria-current', 'true')
+})
+
 it('guides the pod through setup and tracks life and turns', async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   mockRolls()

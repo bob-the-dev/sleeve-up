@@ -14,7 +14,8 @@ import {
 import { clickedControlLabel, copyDebugLog, downloadDebugLog, installDebugConsole, logDebugEvent } from './debugLog'
 import { loadSavedGame, saveGame } from './savedGame'
 import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistory'
-import { foreground, paletteColor, palettes, paletteStyle, seatColors } from './palettes'
+import { colorDistance, identityColors } from './colorSuggestions'
+import { paletteColor, palettes, paletteStyle, seatColors } from './palettes'
 import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander } from './scryfall'
 import { TileColorPicker } from './TileColorPicker'
 import { useGameInputLock } from './useGameInputLock'
@@ -125,6 +126,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   // Once the 3D slabs are drawn, the flat CSS life areas become transparent over them.
   const [slabs, setSlabs] = useState(false)
   const [revealed, setRevealed] = useState(0)
+  // Bumped on every reroll, so each die is thrown again even when its result is the same.
+  const [throwCount, setThrowCount] = useState(0)
   const [scramble, setScramble] = useState<number[]>([])
   // The seat whose menu opened the commander change dialog, while it is open.
   const [changingSeat, setChangingSeat] = useState<number | null>(null)
@@ -308,6 +311,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     const pending = inGame ? openLifeChange(game.log, player.id, now) : null
     const relevantCommander = player.commanders.find((commander) => !isBackground(commander))
     const dieColor = seatColors(game.palette, game.players.map((seat) => seat.color))[player.id]
+    // The die is the tile color, blotted with the command zone's color identity (colors too close to the tile are left out).
+    const dieColors = [dieColor, ...identityColors(player.commanders).map((color) => color.hex).filter((hex) => colorDistance(hex, dieColor) > 90)]
 
     return (
       <article className={className} key={player.id} aria-label={player.name} aria-current={isActive ? 'true' : undefined}>
@@ -323,7 +328,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                   {player.id < shownRolls ? game.rolls[player.id] : (scramble[player.id] ?? 20)}
                 </span>
                 <Suspense fallback={null}>
-                  <D20Die3D value={game.rolls[player.id]} delay={FIRST_REVEAL + player.id * REVEAL_INTERVAL - THROW_MS} duration={THROW_MS} still={reduceMotion} color={dieColor} ink={foreground(dieColor) === 'var(--black)' ? '#111314' : '#ffffff'} />
+                  <D20Die3D key={throwCount} value={game.rolls[player.id]} delay={FIRST_REVEAL + player.id * REVEAL_INTERVAL - THROW_MS} duration={THROW_MS} still={reduceMotion} colors={dieColors} />
                 </Suspense>
                 {isWinner && <span className="roll-label">Goes first</span>}
               </div>
@@ -461,6 +466,20 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 }}
               />
             </div>
+          )}
+          {rollDone && activePlayer && (
+            <button
+              className="roll-again"
+              type="button"
+              aria-label="Reroll for first player"
+              onClick={() => {
+                setRevealed(0)
+                setThrowCount((count) => count + 1)
+                dispatch({ type: 'reroll', rolls: rollD20s(game.players.length) })
+              }}
+            >
+              <RerollIcon />
+            </button>
           )}
           {rollDone && activePlayer && (
             <button
@@ -808,6 +827,14 @@ function damageStats(log: GameEvent[], player: number) {
     stats.poison += event.dealt.poison
   }
   return stats
+}
+
+function RerollIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5" />
+    </svg>
+  )
 }
 
 function SwordIcon() {
