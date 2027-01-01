@@ -10,7 +10,7 @@ Longer term, it should also help the group revisit the agreed bracket after the 
 
 ## First-release journey
 
-0. The home page introduces Sleeve Up and links to the life counter at `/play`. It reserves an orange landscape-phone mockup for a new demo video; until that video is ready, show a clear placeholder and a disabled full-screen action. Visiting home does not discard an unfinished game; opening the life counter resumes it.
+0. The home page introduces Sleeve Up and links to the life counter at `/play`. A yellow landscape-phone mockup plays a short walkthrough, with rotated, synchronized explanations over the video in its Dynamic Island and a full-screen action. The video has playback controls and captions. Visiting home does not discard an unfinished game; opening the life counter resumes it.
 1. Start a game with four players by default. First choose one of ten four-seat color combinations from the Dictionary of Color Combinations; #257 is selected by default.
 2. Name every player. Each seat needs a name, which can be picked from a list of previously used names (the defaults "Player 1"–"Player 4" are never offered) or typed new. Each seat defaults to the name last used at that position. Names must be unique within the pod.
 3. Each player optionally picks their commander, one player at a time. Search uses the Scryfall API (commanders legal in paper). The player can switch to another version (printing) of the same card. For double-faced cards, the name and image of the front face are used. Previously used commanders are remembered on the device and offered as a list. The relevant commander's name shows under the player's name: the frontmost commander, excluding Backgrounds even when a Background is in front.

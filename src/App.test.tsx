@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
@@ -24,20 +24,36 @@ afterEach(() => {
 
 const FULL_REVEAL = 1000 + 3 * 600
 
-it('opens the life counter from the landing page without clearing a saved game', () => {
+it('opens the life counter from the landing page without clearing a saved game', async () => {
   const saved: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
   saveGame(saved)
   window.history.replaceState({}, '', '/')
   render(<Site />)
   expect(screen.getByRole('link', { name: /open life counter/i })).toHaveAttribute('href', '/play')
-  expect(screen.getByText('Demo coming soon')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /watch full screen/i })).toBeDisabled()
+  const video = screen.getByLabelText('Sleeve Up walkthrough')
+  expect(video).toHaveAttribute('autoplay')
+  expect(video.querySelector('source')).toHaveAttribute('src', '/demo/sleeve-up-walkthrough.mp4')
+  expect(video.querySelector('track[kind="captions"]')).toHaveAttribute('src', '/demo/sleeve-up-walkthrough.vtt')
+  const fullscreen = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(video.parentElement, 'requestFullscreen', { value: fullscreen })
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: /watch full screen/i }))
+  expect(fullscreen).toHaveBeenCalledOnce()
+  fireEvent.error(video)
+  expect(screen.getByRole('status')).toHaveTextContent('The walkthrough could not be loaded')
   expect(loadSavedGame()).toEqual(saved)
   cleanup()
   window.history.replaceState({}, '', '/play')
   render(<Site />)
   expect(screen.getByText("Player 1's turn")).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: /good games/i })).not.toBeInTheDocument()
+})
+
+it('reports when full-screen playback is rejected', async () => {
+  render(<Site />)
+  const video = screen.getByLabelText('Sleeve Up walkthrough')
+  Object.defineProperty(video.parentElement, 'requestFullscreen', { value: vi.fn().mockRejectedValue(new Error('Denied')) })
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: /watch full screen/i }))
+  expect(screen.getByRole('status')).toHaveTextContent('Could not open full screen')
 })
 
 // d20 results 3, 5, 19 and 7: Player 3 rolls highest.

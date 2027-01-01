@@ -1,11 +1,11 @@
-/* All colors come from the Dictionary of Color Combinations (dictionaryofcolorcombinations.com).
-   Seats use combination #257; neutrals are its Black, White, Neutral Gray and Cream Yellow swatches. */
+/* Seat palettes and neutrals come from the Dictionary of Color Combinations
+   (dictionaryofcolorcombinations.com); the yellow accent is custom. */
 :root {
   --black: #111314;
   --white: #ffffff;
   --gray: #b6bfc1;
   --red: #e31f26;
-  --yellow: #fcb315;
+  --yellow: #faca30;
   --blue: #006eb8;
   --violet: #a36aa5;
   --cream: #fdbf68;
@@ -90,7 +90,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .pass-zone.seat-4 { grid-area: 2 / 1; justify-self: start; }
 @keyframes pass-in { from { opacity: 0; } }
 .pass-turn { width: 3.5rem; height: 3.5rem; border: 2px solid var(--yellow); border-radius: 6px; background: transparent; color: var(--yellow); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
-.pass-turn:hover { background: rgb(252 179 21 / .1); }
+.pass-turn:hover { background: rgb(250 202 48 / .1); }
 /* The arrow points at the next player (clockwise): to the player's left for seats 1 and 3, across the table for seats 2 and 4. */
 .pass-arrow { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .seat-2 .pass-arrow, .seat-4 .pass-arrow { transform: rotate(90deg); }
@@ -378,15 +378,19 @@ html:has(.landing-page) #root { position: static; min-height: 100vh; display: bl
 .landing-demo-heading .landing-eyebrow { margin-bottom: .75rem; }
 .landing-demo-heading h2 { margin: 0; font-size: clamp(2rem, 4vw, 3.5rem); line-height: 1; letter-spacing: -.04em; }
 .landing-demo-heading > p { max-width: 15rem; color: var(--gray); line-height: 1.5; margin: 0; }
-.demo-phone { width: min(100%, 58rem); margin: 0 auto; padding: clamp(.35rem, 1vw, .7rem); border: 2px solid var(--cream); border-radius: clamp(1.5rem, 4vw, 3rem); background: #f99d1b; box-shadow: 0 1.25rem 4rem rgb(0 0 0 / .45), inset 0 0 0 2px rgb(17 19 20 / .35); }
-.demo-phone-screen { position: relative; aspect-ratio: 19.5 / 9; overflow: hidden; border: clamp(.3rem, .8vw, .6rem) solid var(--black); border-radius: clamp(1.1rem, 3vw, 2.35rem); background: var(--app-bg); }
-.demo-phone-island { position: absolute; z-index: 1; left: .55rem; top: 50%; width: .75rem; height: 3.5rem; transform: translateY(-50%); border-radius: 1rem; background: var(--black); }
-.demo-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .55rem; padding: 1rem; color: var(--gray); font-size: clamp(.75rem, 1.5vw, 1rem); }
-.demo-placeholder strong { color: var(--white); font-size: clamp(1.1rem, 2vw, 1.5rem); }
-.demo-play-symbol { display: grid; place-items: center; width: 3rem; height: 3rem; margin-bottom: .4rem; border: 1px solid var(--yellow); border-radius: 50%; color: var(--yellow); }
+.demo-phone { width: min(100%, 58rem); margin: 0 auto; padding: clamp(.35rem, 1vw, .7rem); border: 2px solid var(--cream); border-radius: clamp(1.5rem, 4vw, 3rem); background: var(--yellow); box-shadow: 0 1.25rem 4rem rgb(0 0 0 / .45), inset 0 0 0 2px rgb(17 19 20 / .35); }
+.demo-phone-screen { --demo-inset: clamp(1.7rem, 3vw, 2rem); position: relative; container-type: size; aspect-ratio: 19.5 / 9; overflow: hidden; border: clamp(.3rem, .8vw, .6rem) solid var(--black); border-radius: clamp(1.1rem, 3vw, 2.35rem); background: #080909; }
+.demo-phone-island { --island-padding: clamp(.5rem, 1.1vw, .8rem); position: absolute; z-index: 1; left: .25rem; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: .35rem; max-height: 80%; padding: var(--island-padding); border: 1px solid rgb(255 255 255 / .12); border-radius: .85rem; background: #000; color: var(--white); font-size: clamp(.58rem, 1.4vw, 1rem); font-weight: 500; line-height: 1.25; pointer-events: none; }
+.demo-phone-camera { width: clamp(.5rem, 1vw, .75rem); aspect-ratio: 1; flex: none; border: 2px solid #292e30; border-radius: 50%; background: #10191e; }
+.demo-island-copy { max-height: min(16rem, calc(80cqh - 2 * var(--island-padding) - 2px)); writing-mode: vertical-rl; transform: rotate(180deg); text-align: center; }
+.demo-video { position: absolute; inset: 0 0 0 var(--demo-inset); display: block; width: calc(100% - var(--demo-inset)); height: 100%; object-fit: contain; background: #000; }
+.demo-phone-screen:fullscreen { width: 100vw; height: 100vh; height: 100dvh; aspect-ratio: auto; border: 0; border-radius: 0; }
+.demo-phone-screen::backdrop { background: #000; }
+.demo-exit-fullscreen { display: none; }
+.demo-phone-screen:fullscreen .demo-exit-fullscreen { position: absolute; z-index: 2; top: .75rem; right: .75rem; display: block; padding: .5rem .75rem; border: 1px solid var(--gray); border-radius: 3px; background: var(--black); color: var(--white); font-size: .75rem; }
 .demo-fullscreen { margin-top: 2rem; padding: .9rem 1.1rem; border: 1px solid var(--gray); border-radius: 3px; background: transparent; color: var(--white); font-weight: 700; }
 .demo-fullscreen span { margin-left: 1.25rem; }
-.demo-unavailable { color: var(--gray); font-size: .8rem; }
+.demo-unavailable { position: absolute; z-index: 2; right: 1rem; bottom: 1rem; left: 3rem; margin: 0; padding: .5rem; border-radius: 3px; background: var(--black); color: var(--white); font-size: .8rem; }
 .landing-footer { display: flex; justify-content: space-between; gap: 1rem; padding: 2rem 0; border-top: 1px solid var(--line); color: var(--gray); font-size: .75rem; }
 @media (max-width: 700px) {
   .landing-hero { grid-template-columns: 1fr; }

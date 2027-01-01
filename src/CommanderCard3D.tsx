@@ -104,6 +104,7 @@ function cardBackTexture() {
   canvas.width = 504;
   canvas.height = 704;
   const ctx = canvas.getContext("2d")!;
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--yellow").trim();
   ctx.fillStyle = "#111314";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.strokeStyle = "rgba(182, 191, 193, 0.14)";
@@ -114,14 +115,14 @@ function cardBackTexture() {
     ctx.lineTo(i + canvas.height, 0);
     ctx.stroke();
   }
-  ctx.strokeStyle = "#fcb315";
+  ctx.strokeStyle = accent;
   ctx.lineWidth = 6;
   ctx.beginPath();
   ctx.roundRect(30, 30, canvas.width - 60, canvas.height - 60, 18);
   ctx.stroke();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "#fcb315";
+  ctx.fillStyle = accent;
   ctx.font = "700 64px Roboto, system-ui, sans-serif";
   ctx.fillText("✦", canvas.width / 2, canvas.height / 2 - 110);
   ctx.fillStyle = "#ffffff";

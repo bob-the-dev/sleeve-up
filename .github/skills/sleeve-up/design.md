@@ -9,12 +9,12 @@ The life counter always uses a landscape board. In portrait, rotate the board 90
 ## Home page
 
 - Use the pinstriped background, a clear Sleeve Up header, an introductory headline and a prominent link to `/play`. Reserve a hero area for a future drawn illustration.
-- Beneath the play link, show a landscape orange iPhone-inspired mockup with a clearly labeled demo placeholder. Until a new video exists, do not show the outdated demo or imply that it plays; disable the full-screen button with an explanation. The home page scrolls and adapts to portrait and landscape screens.
+- Beneath the play link, show a landscape iPhone-inspired mockup in the shared yellow accent playing the walkthrough. Its modestly rounded, comfortably padded Dynamic Island expands over the video to show synchronized explanations rotated 90° in medium-weight type, while the fixed camera remains in a narrow left gutter outside the app image. Limit the island to 80% of the phone screen's height. Include video controls, optional captions and a full-screen button. The home page scrolls and adapts to portrait and landscape screens.
 
 ## Color
 
-- Pick every color from the [Dictionary of Color Combinations](https://www.dictionaryofcolorcombinations.com/) (Sanzo Wada). Offer ten verified four-color combinations as pod presets; define swatches once and apply the chosen seat colors through CSS custom properties (transparency is allowed for lines, surfaces, and hover states).
-- Default palette: combination #257 for the four seats — Spectrum Red `#e31f26` (seat 1), Orange Yellow `#fcb315` (seat 2), Blue `#006eb8` (seat 3), Aconite Violet `#a36aa5` (seat 4). Neutrals: Black `#111314`, White `#ffffff`, Neutral Gray `#b6bfc1` (muted text and lines), Cream Yellow `#fdbf68` (hover). Orange Yellow doubles as the accent (pass button, focus ring, current step, primary button).
+- Pick seat and neutral colors from the [Dictionary of Color Combinations](https://www.dictionaryofcolorcombinations.com/) (Sanzo Wada), with a custom yellow accent. Offer ten verified four-color combinations as pod presets; define swatches once and apply the chosen seat colors through CSS custom properties (transparency is allowed for lines, surfaces, and hover states).
+- Default palette: combination #257 for the four seats — Spectrum Red `#e31f26` (seat 1), Orange Yellow `#fcb315` (seat 2), Blue `#006eb8` (seat 3), Aconite Violet `#a36aa5` (seat 4). Neutrals: Black `#111314`, White `#ffffff`, Neutral Gray `#b6bfc1` (muted text and lines), Cream Yellow `#fdbf68` (hover). The custom yellow accent is `#faca30` throughout, including controls, focus rings, and sleeve backs; preset seat colors remain unchanged.
 - App background: a deep black (Black) with a repeating pattern of very thin (1px), low-opacity gray diagonal lines, on every screen. On desktop and other screens larger than the frame, the same pinstriped background fills the whole window, seamlessly, so the frame has no visible edge or shadow.
 - Life-counter plus and minus icons, player names and commander names are always white, with a dark shadow for contrast. Other controls on a seat color use a contrasting foreground.
 
