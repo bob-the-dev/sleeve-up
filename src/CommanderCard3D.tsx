@@ -30,12 +30,10 @@ import { CARD_H, CARD_W, SLEEVE_H, SLEEVE_W, sleeveSlip } from "./sleeve";
 type Props = {
   playerName: string;
   commander: Commander | null;
-  /** Milliseconds before the card flips face up, to stagger the seats (roll only). */
-  delay?: number;
   /** Reduced motion: a still, face-up card. */
   still: boolean;
   /**
-   * roll: flips face up, then sways, with room to sway around it.
+   * roll: face up (once its image is in), swaying a little, with room to sway around it.
    * peek: a still, face-up card that fills its box (the in-game corner card).
    * zoom: face up from the start, swaying a little, nearly filling its box (the enlarged card).
    */
@@ -48,16 +46,15 @@ type Props = {
 };
 
 /** How much of the box the card may use (height, width), leaving room for the sway. */
-const FIT = { roll: [1.15, 1.3], peek: [1.02, 1.02], zoom: [1.06, 1.12] } as const;
+const FIT = { roll: [1.04, 1.06], peek: [1.02, 1.02], zoom: [1.06, 1.12] } as const;
 /** Sway amplitude per variant (the peek never moves). */
-const SWAY = { roll: 1, peek: 0, zoom: 0.35 } as const;
+const SWAY = { roll: 0.25, peek: 0, zoom: 0.35 } as const;
 
 const CORNER = 3.2 / 88;
 const THICKNESS = 0.012;
 /** Gap between the card and each sleeve layer. */
 const SLEEVE_GAP = 0.003;
 const SLEEVE_DEPTH = THICKNESS + 2 * SLEEVE_GAP;
-const FLIP_MS = 900;
 /** A full turn to change faces; the art swaps while the sleeve's back faces the viewer. */
 const TURN_MS = 800;
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
@@ -236,7 +233,6 @@ function roughnessCanvas(scuffs: HTMLCanvasElement) {
   return canvas;
 }
 
-const easeOutBack = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
 
 /**
  * A sleeved commander card rendered in WebGL: it lies face down, flips face up once its image has loaded,
@@ -246,7 +242,6 @@ const easeOutBack = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
 export default function CommanderCard3D({
   playerName,
   commander,
-  delay = 0,
   still,
   variant = "roll",
   className = "commander-3d",
@@ -508,17 +503,8 @@ export default function CommanderCard3D({
       );
       renderer.setAnimationLoop((now) => {
         const t = (now - startedAt) / 1000 + phase;
-        // Flip once the image is in and this seat's delay has passed; the back stays up otherwise.
-        const flipStart =
-          loadedAt === null ? null : Math.max(startedAt + delay, loadedAt);
-        const flip =
-          variant === "zoom"
-            ? 1
-            : flipStart === null
-            ? 0
-            : easeOutBack(
-                Math.min(1, Math.max(0, (now - flipStart) / FLIP_MS)),
-              );
+        // Face up once the image is in, without flipping; the back stays up otherwise.
+        const flip = variant === "zoom" || loadedAt !== null ? 1 : 0;
         const wantBack = showBackRef.current && backFaceTexture !== null;
         if (!turn && wantBack !== shownBack && loadedAt !== null) turn = { start: now, toBack: wantBack };
         let spin = 0;
@@ -569,7 +555,7 @@ export default function CommanderCard3D({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [webgl, imageUrl, backImageUrl, delay, still, variant]);
+  }, [webgl, imageUrl, backImageUrl, still, variant]);
 
   return (
     <div className={className} ref={host} role="img" aria-label={label}>

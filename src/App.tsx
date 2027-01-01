@@ -80,9 +80,6 @@ const DICE_REVEAL_INTERVAL = 450
 /** If the dice never report that they settled (e.g. a lost WebGL context), reveal anyway after this long (ms). */
 const DICE_TIMEOUT = 5000
 const TOAST_DURATION = 2500
-/** Delay before the first commander card flips face up, then between seats (ms). */
-const CARD_FLIP_DELAY = 300
-const CARD_FLIP_STAGGER = 150
 /** In game, each commander card peeks in from the screen corner nearest its seat, tilted by this many degrees. */
 const PEEK_TILT = 8
 // Seen from the player, seat 1 and 3's screen corner is on their right, 2 and 4's on their left; seats 1 and 2 face the other way.
@@ -361,11 +358,10 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     playerName={player.name}
                     commander={player.commanders[1]}
                     className="commander-3d second"
-                    delay={CARD_FLIP_DELAY + player.id * CARD_FLIP_STAGGER + CARD_FLIP_STAGGER}
                     still={reduceMotion}
                   />
                 )}
-                <CommanderCard3D key={player.commanders[0]?.id} playerName={player.name} commander={player.commanders[0] ?? null} delay={CARD_FLIP_DELAY + player.id * CARD_FLIP_STAGGER} still={reduceMotion} />
+                <CommanderCard3D key={player.commanders[0]?.id} playerName={player.name} commander={player.commanders[0] ?? null} still={reduceMotion} />
               </Suspense>
             </div>
           ) : damage && !damage.out[player.id] ? (
