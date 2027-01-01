@@ -1,50 +1,160 @@
 import { useEffect, useRef, useState } from 'react'
-import App from './App'
+import App, { DemoApp } from './App'
+import { demos, demoVariants, getDemo, withDemoCommanders, type Demo } from './demos'
+import { searchCommanders } from './scryfall'
+
+function preloadImages(urls: string[]): Promise<void> {
+  return Promise.all([...new Set(urls)].map((url) => new Promise<void>((resolve, reject) => {
+    const image = new Image()
+    image.crossOrigin = 'anonymous'
+    image.onload = () => resolve()
+    image.onerror = () => reject(new Error('A commander image could not be loaded.'))
+    image.src = url
+  }))).then(() => undefined)
+}
 
 export default function Site() {
   if (window.location.pathname === '/play' || window.location.pathname === '/play/') return <App />
+  if (window.location.pathname === '/demo-preview') return <DemoPreview />
   return <Landing />
 }
 
-function Landing() {
-  const screen = useRef<HTMLDivElement>(null)
-  const video = useRef<HTMLVideoElement>(null)
-  const transcript = useRef<HTMLTrackElement>(null)
-  const [chapter, setChapter] = useState('Choose colors and name your pod')
-  const [message, setMessage] = useState('')
+function DemoPreview() {
+  const query = new URLSearchParams(window.location.search)
+  const demo = getDemo(query.get('scenario') ?? '', Number(query.get('pair') ?? 0))
+  const [step, setStep] = useState(0)
+  const [prepared, setPrepared] = useState<Demo | null>(null)
+  const [failed, setFailed] = useState(false)
+  const drawn = useRef(new Set<string>())
+  const statusSent = useRef(false)
 
   useEffect(() => {
-    const track = transcript.current?.track
-    if (!track) return
-    track.mode = 'hidden'
-    const updateChapter = () => {
-      const cue = track.activeCues?.[0]
-      setChapter(cue && 'text' in cue && typeof cue.text === 'string' ? cue.text : '')
+    if (!demo) return
+    const update = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return
+      const data: unknown = event.data
+      if (!data || typeof data !== 'object' || !('type' in data) || !('scenario' in data) || !('step' in data)) return
+      if (data.type !== 'sleeve-up-demo-step' || data.scenario !== demo.id || typeof data.step !== 'number' || !Number.isInteger(data.step) || data.step < 0 || data.step >= demo.frames.length) return
+      setStep(data.step)
     }
-    track.addEventListener('cuechange', updateChapter)
-    return () => track.removeEventListener('cuechange', updateChapter)
-  }, [])
+    window.addEventListener('message', update)
+    return () => window.removeEventListener('message', update)
+  }, [demo])
 
-  async function showFullscreen() {
-    setMessage('')
-    try {
-      if (screen.current?.requestFullscreen) {
-        await screen.current.requestFullscreen()
-      } else if (video.current && 'webkitEnterFullscreen' in video.current && typeof video.current.webkitEnterFullscreen === 'function') {
-        video.current.webkitEnterFullscreen()
-      } else {
-        setMessage('Full-screen playback is not supported by this browser. Use the video controls to watch.')
-      }
-    } catch {
-      setMessage('Could not open full screen. Use the video controls to watch.')
+  useEffect(() => {
+    if (!demo) return
+    const controller = new AbortController()
+    let active = true
+    const fail = () => {
+      if (!active || statusSent.current) return
+      statusSent.current = true
+      controller.abort()
+      setFailed(true)
+      window.parent.postMessage({ type: 'sleeve-up-demo-status', scenario: demo.id, status: 'error' }, window.location.origin)
+    }
+    const timeout = window.setTimeout(fail, 20000)
+    searchCommanders('', controller.signal)
+      .then((ranked) => withDemoCommanders(demo, ranked))
+      .then(async (next) => {
+        await preloadImages(next.frames.flatMap((frame) => frame.game.players.flatMap((player) => player.commanders.map((card) => card.imageUrl))))
+        if (active && !statusSent.current) setPrepared(next)
+      })
+      .catch(() => { if (!controller.signal.aborted) fail() })
+    return () => {
+      active = false
+      controller.abort()
+      window.clearTimeout(timeout)
+    }
+  }, [demo])
+
+  const onCardReady = (id: string) => {
+    if (!prepared || statusSent.current) return
+    drawn.current.add(id)
+    const expected = new Set(prepared.frames[0].game.players.flatMap((player) => player.commanders.map((card) => card.id)))
+    if (drawn.current.size === expected.size) {
+      statusSent.current = true
+      window.parent.postMessage({ type: 'sleeve-up-demo-status', scenario: prepared.id, status: 'ready' }, window.location.origin)
     }
   }
 
-  async function exitFullscreen() {
-    try {
-      await document.exitFullscreen()
-    } catch {
-      setMessage('Could not exit full screen. Use your browser’s full-screen controls.')
+  return demo ? (prepared && !failed ? <DemoApp frame={prepared.frames[step]} onCardReady={onCardReady} /> : null) : <p role="alert">This walkthrough is unavailable.</p>
+}
+
+function Landing() {
+  const iframe = useRef<HTMLIFrameElement>(null)
+  const [scenario, setScenario] = useState<string | null>(null)
+  const [variant, setVariant] = useState(0)
+  const previousVariant = useRef<Record<string, number>>({})
+  const [step, setStep] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [loopStage, setLoopStage] = useState<'normal' | 'out' | 'in'>('normal')
+  const [attempt, setAttempt] = useState(0)
+  const demo = getDemo(scenario ?? '', variant)
+
+  const sendStep = () => {
+    if (demo) iframe.current?.contentWindow?.postMessage({ type: 'sleeve-up-demo-step', scenario: demo.id, step }, window.location.origin)
+  }
+
+  useEffect(() => {
+    sendStep()
+  })
+
+  useEffect(() => {
+    const update = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== iframe.current?.contentWindow) return
+      const data: unknown = event.data
+      if (!data || typeof data !== 'object' || !('type' in data) || !('scenario' in data) || !('status' in data)) return
+      if (data.type !== 'sleeve-up-demo-status' || data.scenario !== demo?.id || (data.status !== 'ready' && data.status !== 'error')) return
+      setStatus(data.status)
+    }
+    window.addEventListener('message', update)
+    return () => window.removeEventListener('message', update)
+  }, [demo])
+
+  useEffect(() => {
+    if (status !== 'loading') return
+    const timeout = window.setTimeout(() => setStatus('error'), 25000)
+    return () => window.clearTimeout(timeout)
+  }, [status, scenario, variant, attempt])
+
+  useEffect(() => {
+    if (!playing || !demo || status !== 'ready') return
+    if (loopStage === 'out') {
+      const timer = window.setTimeout(() => { setStep(0); setLoopStage('in') }, 250)
+      return () => window.clearTimeout(timer)
+    }
+    if (loopStage === 'in') {
+      const timer = window.setTimeout(() => setLoopStage('normal'), 100)
+      return () => window.clearTimeout(timer)
+    }
+    const timer = window.setTimeout(() => {
+      if (step === demo.frames.length - 1) {
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setStep(0)
+        else setLoopStage('out')
+      } else setStep(step + 1)
+    }, 5000)
+    return () => window.clearTimeout(timer)
+  }, [demo, playing, step, status, loopStage])
+
+  const select = (id: string) => {
+    if (scenario === id) {
+      setScenario(null)
+      setPlaying(false)
+      setStatus('idle')
+    } else {
+      const count = demoVariants[id]?.length ?? 1
+      const previous = previousVariant.current[id]
+      let next = Math.floor(Math.random() * (count - (previous !== undefined && count > 1 ? 1 : 0)))
+      if (previous !== undefined && count > 1 && next >= previous) next += 1
+      previousVariant.current[id] = next
+      setVariant(next)
+      setScenario(id)
+      setStep(0)
+      setLoopStage('normal')
+      setAttempt(0)
+      setStatus('loading')
+      setPlaying(!(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false))
     }
   }
 
@@ -74,38 +184,38 @@ function Landing() {
             <p className="landing-eyebrow">A QUICK TOUR</p>
             <h2 id="demo-title">See Sleeve Up in action.</h2>
           </div>
-          <p>See how to set up your pod and keep the game moving.</p>
+          <p>Pick a walkthrough to explore the life counter. The preview is read-only.</p>
+        </div>
+        <div className="demo-options" aria-label="Choose a walkthrough">
+          {demos.map((item) => (
+            <button type="button" key={item.id} aria-pressed={scenario === item.id} onClick={() => select(item.id)}>{item.title}</button>
+          ))}
         </div>
         <div className="demo-phone">
-          <div ref={screen} className="demo-phone-screen">
+          <div className="demo-phone-screen">
             <div className="demo-phone-island">
               <span className="demo-phone-camera" aria-hidden="true" />
-              <span className="demo-island-copy">{chapter}</span>
             </div>
-            <video
-              ref={video}
-              className="demo-video"
-              aria-label="Sleeve Up walkthrough"
-              autoPlay
-              muted
-              loop
-              playsInline
-              controls
-              preload="metadata"
-              onError={() => setMessage('The walkthrough could not be loaded. Please try again later.')}
-            >
-              <source src="/demo/sleeve-up-walkthrough.mp4" type="video/mp4" />
-              <track ref={transcript} kind="metadata" src="/demo/sleeve-up-walkthrough.vtt" onError={() => setMessage('The walkthrough explanations could not be loaded.')} />
-              <track kind="captions" src="/demo/sleeve-up-walkthrough.vtt" srcLang="en" label="English" />
-              Your browser cannot play this video.
-            </video>
-            <button className="demo-exit-fullscreen" type="button" onClick={exitFullscreen}>Exit full screen</button>
-            {message && <p className="demo-unavailable" role="status">{message}</p>}
+            {demo && <iframe key={`${demo.id}-${variant}-${attempt}`} ref={iframe} className={`demo-preview${status !== 'ready' || loopStage !== 'normal' ? ' demo-preview-hidden' : ''}`} title={`${demo.title} walkthrough preview`} src={`/demo-preview?scenario=${demo.id}${demoVariants[demo.id] ? `&pair=${variant}` : ''}`} onLoad={sendStep} tabIndex={-1} aria-hidden="true" inert />}
+            {status === 'loading' && <p className="demo-state" role="status">Loading commanders…</p>}
+            {status === 'error' && <div className="demo-state" role="alert">Could not load the walkthrough’s commanders or images. <button type="button" onClick={() => { setStatus('loading'); setAttempt((value) => value + 1) }}>Retry</button></div>}
           </div>
         </div>
-        <button className="demo-fullscreen" type="button" onClick={showFullscreen}>
-          Watch full screen <span aria-hidden="true">↗</span>
-        </button>
+        {demo && (
+          <div className="demo-controls">
+            <button type="button" disabled={status !== 'ready'} onClick={() => {
+              setLoopStage('normal')
+              setPlaying(!playing)
+            }}>{playing ? 'Pause' : 'Play'}</button>
+            <button type="button" disabled={status !== 'ready'} onClick={() => {
+              setStep((step + 1) % demo.frames.length)
+              setPlaying(false)
+              setLoopStage('normal')
+            }}>Next step</button>
+            <button type="button" disabled={status !== 'ready'} onClick={() => { setStep(0); setLoopStage('normal'); setPlaying(true) }}>Replay</button>
+            <span>Step {step + 1} of {demo.frames.length}</span>
+          </div>
+        )}
       </section>
       <footer className="landing-footer">
         <span>SLEEVE UP ✦</span>

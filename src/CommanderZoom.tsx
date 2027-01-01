@@ -13,9 +13,10 @@ type Props = {
   origin: HTMLElement | null
   /** The origin's on-screen rotation (seat rotation plus its tilt), in degrees. */
   originAngle: number
-  /** Which way the card's bottom points when enlarged: toward the owner's half of the table. */
-  endAngle: 90 | -90
   still: boolean
+  autoFocus?: boolean
+  trackMotion?: boolean
+  motionWarning?: string
   /** The card is drawn and starts growing out of its corner; hide the corner card now. */
   onShown: () => void
   onClose: () => void
@@ -24,16 +25,62 @@ type Props = {
 const DURATION = 420
 const EASING = 'cubic-bezier(.2, .8, .2, 1)'
 
-/** The enlarged commander card: sideways in the middle of the screen; tap anywhere to close. */
-export function CommanderZoom({ playerName, commanders, onSwap, origin, originAngle, endAngle, still, onShown, onClose }: Props) {
+/** The enlarged commander card: centered, with its bottom toward the lower short edge. */
+export function CommanderZoom({ playerName, commanders, onSwap, origin, originAngle, still, autoFocus = true, trackMotion = true, motionWarning = '', onShown, onClose }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const backdrop = useRef<HTMLDivElement>(null)
   const swapButton = useRef<HTMLButtonElement>(null)
   const closing = useRef(false)
   // Wait until the card is drawn face up, so it visibly grows out of its corner instead of popping in halfway.
   const [ready, setReady] = useState(false)
+  const [view, setView] = useState(() => ({
+    portrait: window.innerHeight >= window.innerWidth,
+    angle: window.screen.orientation?.angle ?? window.orientation ?? 0,
+  }))
+  const [bottomDown, setBottomDown] = useState(true)
+  const [flipped, setFlipped] = useState(false)
+  const [noMotion, setNoMotion] = useState(false)
+  const touch = window.matchMedia?.('(pointer: coarse)').matches ?? false
+
+  useEffect(() => {
+    const update = () => setView({
+      portrait: window.innerHeight >= window.innerWidth,
+      angle: window.screen.orientation?.angle ?? window.orientation ?? 0,
+    })
+    window.addEventListener('resize', update)
+    window.addEventListener('orientationchange', update)
+    window.screen.orientation?.addEventListener('change', update)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('orientationchange', update)
+      window.screen.orientation?.removeEventListener('change', update)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!trackMotion || !touch) return
+    let received = false
+    const update = (event: DeviceOrientationEvent) => {
+      if (event.beta === null || !Number.isFinite(event.beta)) return
+      received = true
+      setNoMotion(false)
+      // When nearly flat or exactly sideways, retain the previous edge instead of jittering.
+      const vertical = Math.sin(event.beta * Math.PI / 180)
+      if (Math.abs(vertical) > 0.15) setBottomDown(vertical > 0)
+    }
+    window.addEventListener('deviceorientation', update)
+    const timer = window.setTimeout(() => { if (!received) setNoMotion(true) }, 2500)
+    return () => {
+      window.removeEventListener('deviceorientation', update)
+      window.clearTimeout(timer)
+    }
+  }, [touch, trackMotion])
 
   // Turn the shorter way round from the corner card to the enlarged one.
+  const screenAngle = ((view.angle % 360) + 360) % 360
+  const matchingAngle = screenAngle % 180 === (view.portrait ? 0 : 90)
+  const baseAngle = touch && matchingAngle ? -screenAngle : view.portrait ? 0 : -90
+  const endAngle = baseAngle + (bottomDown ? 0 : 180) + (flipped ? 180 : 0) - (view.portrait ? 90 : 0)
   const end = endAngle + 360 * Math.round((originAngle - endAngle) / 360)
 
   const fromCorner = () => {
@@ -75,7 +122,7 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
     // The whole screen closes it; the button is for keyboard and screen reader users.
     <div className="commander-zoom" onClick={close}>
       <div ref={backdrop} className="commander-zoom-backdrop" />
-      <button className="visually-hidden" type="button" autoFocus>
+      <button className="visually-hidden" type="button" autoFocus={autoFocus}>
         Close {playerName}&apos;s {commanders.length > 1 ? 'commanders' : 'commander'}, {commanders.map((commander) => commander.name).join(' and ')}
       </button>
       {commanders[1] && ready && (
@@ -94,10 +141,18 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
           </svg>
         </button>
       )}
+      {ready && (
+        <button className="commander-rotate" type="button" aria-label="Rotate commander view 180 degrees" onClick={(event) => {
+          event.stopPropagation()
+          setFlipped((current) => !current)
+        }}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6" /></svg>
+        </button>
+      )}
+      {(motionWarning || noMotion) && <p className="commander-motion-warning" role="status">{motionWarning || 'Motion unavailable. Use Rotate to adjust.'}</p>}
       <div
         ref={box}
-        // The card behind sticks out on the screen's right when the card's bottom points left; shift the pair to leave room for the switch button.
-        className={`commander-zoom-box${commanders[1] && endAngle === 90 ? ' shifted' : ''}`}
+        className="commander-zoom-box"
         style={{ transform: `translate(-50%, -50%) rotate(${end}deg)`, visibility: ready ? undefined : 'hidden' }}>
         <Suspense fallback={null}>
           {/* A stable order keeps each canvas in place; the classes move the cards, so a swap animates. */}

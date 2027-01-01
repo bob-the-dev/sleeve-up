@@ -1,0 +1,407 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  AmbientLight,
+  CanvasTexture,
+  Color,
+  DirectionalLight,
+  ExtrudeGeometry,
+  Mesh,
+  MeshPhysicalMaterial,
+  PCFShadowMap,
+  PerspectiveCamera,
+  PlaneGeometry,
+  RepeatWrapping,
+  Scene,
+  ShadowMaterial,
+  Shape,
+  SRGBColorSpace,
+  Vector3,
+  WebGLRenderer,
+} from 'three'
+
+type Props = {
+  /** Each seat's life total; a change makes that seat's slab react. */
+  lives: number[]
+  /** Changes when the pod's colors change, so the slabs repaint. */
+  colors: string
+  still: boolean
+  /** Called with true once the slabs are drawn, so the flat CSS areas can step aside. */
+  onActive: (active: boolean) => void
+}
+
+/**
+ * Seen from straight above the board's center, a slab's bottom appears at this fraction of its top's distance from
+ * the center, so the walls facing the center run down into the gutter between the areas, all toward the middle.
+ */
+const BOTTOM_SCALE = 0.72
+/** The camera sits on the board's center axis; only its projection matters, see resize(). */
+const CAMERA_Z = 1000
+/** Depth range (px above and below the board surface) mapped into the depth buffer; nudged corners rise a bit. */
+const Z_NEAR = 40
+const RADIUS = 8
+const DEPTH = 40
+const BEVEL = 8
+/** Key light from the upper left and mostly in front, so shadows fall down and right into the gaps. */
+const KEY_DIRECTION = new Vector3(-0.38, 0.42, 0.82).normalize()
+const KEY = 2.3
+const AMBIENT = Math.PI - KEY * KEY_DIRECTION.z
+/** The canvas extends this far past the board on every side, so tilted slabs and their shadows can spill over. */
+const BLEED = 96
+/** How often to rebuild after losing the WebGL context, so two canvases can't keep evicting each other forever. */
+const MAX_REBUILDS = 3
+const STIFFNESS = 260
+const DAMPING = 11
+
+const hasWebGL = () => {
+  if (typeof WebGLRenderingContext === 'undefined') return false
+  const canvas = document.createElement('canvas')
+  return Boolean(canvas.getContext('webgl2') ?? canvas.getContext('webgl'))
+}
+
+function slabGeometry(width: number, height: number) {
+  // The bevel grows outward, so the shape is inset by it to keep the slab inside its area.
+  const w = Math.max(1, width - 2 * BEVEL)
+  const h = Math.max(1, height - 2 * BEVEL)
+  const r = Math.min(Math.max(0, RADIUS - BEVEL / 2), w / 2, h / 2)
+  const x = -w / 2
+  const y = -h / 2
+  const shape = new Shape()
+  shape.moveTo(x + r, y)
+  shape.lineTo(x + w - r, y)
+  shape.quadraticCurveTo(x + w, y, x + w, y + r)
+  shape.lineTo(x + w, y + h - r)
+  shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+  shape.lineTo(x + r, y + h)
+  shape.quadraticCurveTo(x, y + h, x, y + h - r)
+  shape.lineTo(x, y + r)
+  shape.quadraticCurveTo(x, y, x + r, y)
+  const geometry = new ExtrudeGeometry(shape, {
+    depth: DEPTH,
+    bevelEnabled: true,
+    bevelThickness: BEVEL,
+    bevelSize: BEVEL,
+    bevelSegments: 5,
+    curveSegments: 8,
+  })
+  // The top face sits at z = 0; UVs span the slab so the grain texture covers it once. Depth shifts the UVs too,
+  // so the walls get grain at the same density instead of one texel smeared into streaks.
+  geometry.translate(0, 0, -DEPTH - BEVEL)
+  const position = geometry.getAttribute('position')
+  const uv = geometry.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) {
+    const depth = -position.getZ(i)
+    uv.setXY(i, (position.getX(i) + width / 2 + depth) / width, (position.getY(i) + height / 2 + depth) / height)
+  }
+  return geometry
+}
+
+/**
+ * Grit that is strongest at the bottom center of the slab (from its player's point of view) and fades out upward.
+ * Returns a color map (white, darkened by the grain) and a bump map from the same noise.
+ */
+function grainTextures() {
+  const size = 512
+  const color = document.createElement('canvas')
+  const bump = document.createElement('canvas')
+  color.width = color.height = bump.width = bump.height = size
+  const colorCtx = color.getContext('2d')!
+  const bumpCtx = bump.getContext('2d')!
+  const colorData = colorCtx.createImageData(size, size)
+  const bumpData = bumpCtx.createImageData(size, size)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Canvas y runs down, and the slab's UV v runs up, so the bottom of the canvas is the bottom of the slab.
+      const dx = (x / size - 0.5) / 0.8
+      const dy = (1 - y / size) / 0.75
+      const strength = Math.max(0, 1 - Math.hypot(dx, dy)) ** 0.8
+      const noise = Math.random()
+      const i = (y * size + x) * 4
+      const shade = 255 - noise * 70 * strength
+      colorData.data[i] = colorData.data[i + 1] = colorData.data[i + 2] = shade
+      colorData.data[i + 3] = 255
+      const height = 128 + (noise - 0.5) * 255 * strength
+      bumpData.data[i] = bumpData.data[i + 1] = bumpData.data[i + 2] = height
+      bumpData.data[i + 3] = 255
+    }
+  }
+  colorCtx.putImageData(colorData, 0, 0)
+  bumpCtx.putImageData(bumpData, 0, 0)
+  const map = new CanvasTexture(color)
+  map.colorSpace = SRGBColorSpace
+  const bumpMap = new CanvasTexture(bump)
+  for (const texture of [map, bumpMap]) texture.wrapS = texture.wrapT = RepeatWrapping
+  return { map, bumpMap }
+}
+
+type Spring = { value: number; velocity: number }
+const spring = (): Spring => ({ value: 0, velocity: 0 })
+const step = (s: Spring, target: number, dt: number) => {
+  s.velocity += (STIFFNESS * (target - s.value) - DAMPING * s.velocity) * dt
+  s.value += s.velocity * dt
+}
+const settled = (s: Spring, target: number) => Math.abs(s.value - target) < 0.0002 && Math.abs(s.velocity) < 0.002
+
+type Slab = {
+  mesh: Mesh<ExtrudeGeometry, MeshPhysicalMaterial>
+  width: number
+  height: number
+  base: Color
+  tiltX: Spring
+  tiltY: Spring
+  twist: Spring
+}
+
+/**
+ * The four life areas as bevelled, lit slabs in one WebGL canvas behind the board. Each slab follows its
+ * area's layout box (including the width animation when the turn passes) at a fixed size, and gets a small tilt-and-shake nudge when its life changes (without changing size).
+ */
+export default function LifeSlabs3D({ lives, colors, still, onActive }: Props) {
+  const host = useRef<HTMLDivElement>(null)
+  const kick = useRef<(seat: number, amount: number) => void>(() => {})
+  const repaint = useRef<() => void>(() => {})
+  const previous = useRef(lives)
+  const activeCallback = useRef(onActive)
+  // Bumped to rebuild the renderer when the browser drops our WebGL context and doesn't give it back.
+  const [generation, setGeneration] = useState(0)
+  const rebuilds = useRef(0)
+  useEffect(() => {
+    activeCallback.current = onActive
+  })
+
+  useEffect(() => {
+    lives.forEach((life, seat) => {
+      const before = previous.current[seat]
+      if (before !== undefined && before !== life) kick.current(seat, life - before)
+    })
+    previous.current = lives
+  }, [lives])
+
+  useEffect(() => repaint.current(), [colors])
+
+  useEffect(() => {
+    const element = host.current
+    const board = element?.parentElement
+    if (!element || !board || !hasWebGL()) return
+
+    const renderer = new WebGLRenderer({ antialias: true, alpha: true })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = PCFShadowMap
+    element.appendChild(renderer.domElement)
+    let shown = false
+
+    // Browsers cap live WebGL contexts (Chrome at 16, across tabs) and drop the oldest first, which is often this one
+    // once the commander cards mount. Show the flat CSS areas meanwhile; redraw on restore, or rebuild if none comes.
+    let rebuild: number | undefined
+    const onLost = () => {
+      shown = false
+      activeCallback.current(false)
+      rebuild = window.setTimeout(() => {
+        if (rebuilds.current < MAX_REBUILDS) {
+          rebuilds.current += 1
+          setGeneration((value) => value + 1)
+        }
+      }, 1000)
+    }
+    const onRestored = () => {
+      window.clearTimeout(rebuild)
+      dirty = true
+    }
+    renderer.domElement.addEventListener('webglcontextlost', onLost)
+    renderer.domElement.addEventListener('webglcontextrestored', onRestored)
+
+    const scene = new Scene()
+    // Lambert shading divides by π, so ambient plus the key light's share on the flat top face add up to about π:
+    // the top face shows its seat color as is, and walls turned away from the key light fall into shade.
+    scene.add(new AmbientLight(0xffffff, AMBIENT))
+    const light = new DirectionalLight(0xffffff, KEY)
+    light.castShadow = true
+    light.shadow.mapSize.set(1024, 1024)
+    light.shadow.radius = 6
+    light.shadow.bias = -0.0005
+    light.shadow.normalBias = 1.5
+    scene.add(light, light.target)
+
+    const camera = new PerspectiveCamera()
+    const floor = new Mesh(new PlaneGeometry(1, 1), new ShadowMaterial({ opacity: 0.65 }))
+    const floorZ = -DEPTH - BEVEL * 2 - 40
+    floor.position.z = floorZ
+    floor.receiveShadow = true
+    floor.frustumCulled = false
+    scene.add(floor)
+
+    const { map, bumpMap } = grainTextures()
+    const slabs: (Slab | null)[] = []
+    const cards = () => {
+      const found: HTMLElement[] = []
+      for (const card of board.querySelectorAll<HTMLElement>(':scope > .player-card')) {
+        const seat = Number(/player-(\d+)/.exec(card.className)?.[1]) - 1
+        if (seat >= 0) found[seat] = card
+      }
+      return found
+    }
+    const slabFor = (seat: number) => {
+      if (slabs[seat]) return slabs[seat]
+      const material = new MeshPhysicalMaterial({
+        map,
+        bumpMap,
+        bumpScale: 1.6,
+        roughness: 0.62,
+        // Barely any white sheen, so the top face keeps the seat color's full saturation.
+        specularIntensity: 0.25,
+        clearcoat: 0.08,
+        clearcoatRoughness: 0.5,
+      })
+      const mesh = new Mesh(slabGeometry(1, 1), material)
+      mesh.castShadow = true
+      mesh.frustumCulled = false
+      mesh.receiveShadow = true
+      // Tilt in the slab's own frame, then turn it to face its player.
+      mesh.rotation.order = 'ZYX'
+      scene.add(mesh)
+      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), tiltX: spring(), tiltY: spring(), twist: spring() }
+      slabs[seat] = slab
+      return slab
+    }
+
+    let dirty = true
+    let width = 0
+    let height = 0
+    const readColors = () => {
+      cards().forEach((card, seat) => {
+        const value = getComputedStyle(card).getPropertyValue(`--seat-${seat + 1}`).trim()
+        if (value) slabFor(seat).base.set(value)
+      })
+      dirty = true
+    }
+    repaint.current = readColors
+    readColors()
+
+    kick.current = (seat, amount) => {
+      const slab = slabs[seat]
+      if (!slab || still) return
+      // A nudge only, so the slab keeps its size: it dips toward the tapped side (minus on the player's left,
+      // plus on their right) with a little wobble and twist, then settles.
+      const side = amount > 0 ? 1 : -1
+      // Impulses in radians per second. Gains peak around 2°; damage hits harder (about 5° for 1, up to 8° for
+      // big hits) with a stronger wobble and twist. Velocities are capped so rapid taps can't flip a slab.
+      const force = amount > 0 ? 0.7 : Math.min(2.6, 1.7 + (Math.abs(amount) - 1) * 0.12)
+      const shake = amount > 0 ? 0.6 : 1.4
+      const cap = (value: number) => Math.max(-3, Math.min(3, value))
+      slab.tiltY.velocity = cap(slab.tiltY.velocity + side * 0.8 * force)
+      slab.tiltX.velocity = cap(slab.tiltX.velocity + (Math.random() - 0.5) * shake)
+      slab.twist.velocity = cap(slab.twist.velocity + side * (0.2 + Math.random() * 0.1) * force)
+      dirty = true
+    }
+
+    const resize = () => {
+      width = board.clientWidth
+      height = board.clientHeight
+      if (width === 0 || height === 0) return
+      renderer.setSize(width + 2 * BLEED, height + 2 * BLEED)
+      // One world unit is one CSS pixel on the board's surface (z = 0), centered on the board. The w row is a
+      // perspective seen from straight above the center: deeper parts shrink toward the center, so the walls run
+      // down into the middle of the app, with the top faces staying exactly on their DOM areas.
+      const canvasWidth = width + 2 * BLEED
+      const canvasHeight = height + 2 * BLEED
+      const spread = -(1 / BOTTOM_SCALE - 1) / (DEPTH + 2 * BEVEL)
+      // Depth maps Z_NEAR to -1 and the floor (a little below it) to +1 in clip space; w stays positive in between.
+      const zFar = floorZ - 10
+      const a = -(2 + spread * (Z_NEAR + zFar)) / (Z_NEAR - zFar)
+      const b = -(1 + spread * Z_NEAR) - a * Z_NEAR
+      camera.position.set(0, 0, CAMERA_Z)
+      camera.updateMatrixWorld()
+      camera.projectionMatrix.set(
+        2 / canvasWidth, 0, 0, 0,
+        0, 2 / canvasHeight, 0, 0,
+        0, 0, a, b + a * CAMERA_Z,
+        0, 0, spread, 1 + spread * CAMERA_Z,
+      )
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+      floor.scale.set((width + 2 * BLEED) * 3, (height + 2 * BLEED) * 3, 1)
+      light.position.copy(KEY_DIRECTION).multiplyScalar(2000)
+      const shadow = light.shadow.camera
+      shadow.left = -width
+      shadow.right = width
+      shadow.top = height
+      shadow.bottom = -height
+      shadow.near = 1
+      shadow.far = 5000
+      shadow.updateProjectionMatrix()
+      dirty = true
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(board)
+    resize()
+
+    let last = performance.now()
+    renderer.setAnimationLoop((now) => {
+      const dt = Math.min(0.033, (now - last) / 1000)
+      last = now
+      if (width === 0 || height === 0) return
+      cards().forEach((card, seat) => {
+        const slab = slabFor(seat)
+        const w = card.offsetWidth
+        const h = card.offsetHeight
+        if (Math.abs(w - slab.width) > 0.25 || Math.abs(h - slab.height) > 0.25) {
+          slab.mesh.geometry.dispose()
+          slab.mesh.geometry = slabGeometry(w, h)
+          slab.width = w
+          slab.height = h
+          dirty = true
+        }
+        const x = card.offsetLeft + w / 2 - width / 2
+        const y = -(card.offsetTop + h / 2 - height / 2)
+        if (slab.mesh.position.x !== x || slab.mesh.position.y !== y) {
+          slab.mesh.position.x = x
+          slab.mesh.position.y = y
+          dirty = true
+        }
+        const facing = seat < 2 ? Math.PI : 0
+        if (still) {
+          slab.tiltX.value = slab.tiltY.value = slab.twist.value = 0
+        } else if (!settled(slab.tiltX, 0) || !settled(slab.tiltY, 0) || !settled(slab.twist, 0)) {
+          step(slab.tiltX, 0, dt)
+          step(slab.tiltY, 0, dt)
+          step(slab.twist, 0, dt)
+          dirty = true
+        }
+        slab.mesh.rotation.x = slab.tiltX.value
+        slab.mesh.rotation.y = slab.tiltY.value
+        slab.mesh.rotation.z = facing + slab.twist.value
+        slab.mesh.material.color.copy(slab.base)
+      })
+      if (!dirty) return
+      dirty = false
+      renderer.render(scene, camera)
+      if (!shown) {
+        shown = true
+        activeCallback.current(true)
+      }
+    })
+
+    return () => {
+      window.clearTimeout(rebuild)
+      renderer.domElement.removeEventListener('webglcontextlost', onLost)
+      renderer.domElement.removeEventListener('webglcontextrestored', onRestored)
+      renderer.setAnimationLoop(null)
+      observer.disconnect()
+      kick.current = () => {}
+      repaint.current = () => {}
+      for (const slab of slabs) {
+        slab?.mesh.geometry.dispose()
+        slab?.mesh.material.dispose()
+      }
+      floor.geometry.dispose()
+      floor.material.dispose()
+      map.dispose()
+      bumpMap.dispose()
+      renderer.dispose()
+      renderer.forceContextLoss()
+      renderer.domElement.remove()
+      activeCallback.current(false)
+    }
+  }, [still, generation])
+
+  return <div className="life-slabs" ref={host} aria-hidden="true" />
+}

@@ -16,9 +16,11 @@ import { loadNameHistory, saveNameHistory, type NameHistory } from './nameHistor
 import { palettes, paletteStyle } from './palettes'
 import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander } from './scryfall'
 import { useGameInputLock } from './useGameInputLock'
+import type { DemoFrame } from './demos'
 
 // three.js is only downloaded when the roll starts.
 const CommanderCard3D = lazy(() => import('./CommanderCard3D'))
+const LifeSlabs3D = lazy(() => import('./LifeSlabs3D'))
 
 function App() {
   return (
@@ -26,6 +28,10 @@ function App() {
       <Game />
     </div>
   )
+}
+
+export function DemoApp({ frame, onCardReady }: { frame: DemoFrame; onCardReady: (id: string) => void }) {
+  return <div className="app-frame demo-frame" inert><Game demoFrame={frame} onDemoCardReady={onCardReady} /></div>
 }
 
 const prefersReducedMotion = () =>
@@ -43,21 +49,21 @@ const PEEK_TILT = 8
 // Seen from the player, seat 1 and 3's screen corner is on their right, 2 and 4's on their left; seats 1 and 2 face the other way.
 const peekSide = (seat: number) => (seat % 2 === 0 ? 'right' : 'left')
 const peekAngle = (seat: number) => (seat < 2 ? 180 : 0) + (peekSide(seat) === 'right' ? PEEK_TILT : -PEEK_TILT)
-// Enlarged cards lie sideways with their bottom toward the owner's half of the table.
-const zoomAngle = (seat: number) => (seat === 0 || seat === 3 ? 90 : -90)
-
 const defaultNames = (history: NameHistory, count: number) =>
   Array.from({ length: count }, (_, seat) => history.seats[seat] ?? '')
 
-function Game() {
+function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCardReady?: (id: string) => void }) {
   // A game in progress resumes after a reload or a later visit.
-  const [game, dispatchGame] = useReducer(gameReducer, undefined, () => {
+  const [storedGame, dispatchGame] = useReducer(gameReducer, undefined, () => {
+    if (demoFrame) return newGame()
     const saved = loadSavedGame()
     if (saved) logDebugEvent({ kind: 'system', label: 'Resumed saved game' }, saved)
     return saved ?? newGame()
   })
+  const game = demoFrame?.game ?? storedGame
   // Every dispatched action also lands in the debug log, with the state it acted on.
   const dispatch = (action: GameAction) => {
+    if (demoFrame) return
     logDebugEvent({ kind: 'action', action, ...(action.type === 'undo' && { reverted: describeUndo(game) ?? undefined }) }, game)
     dispatchGame(action)
   }
@@ -65,15 +71,17 @@ function Game() {
   useEffect(() => {
     gameRef.current = game
   }, [game])
-  const [nameHistory, setNameHistory] = useState(loadNameHistory)
+  const [nameHistory, setNameHistory] = useState(() => demoFrame ? { names: [], seats: [] } : loadNameHistory())
   const [choosingPalette, setChoosingPalette] = useState(() => game.phase === 'players')
   const [names, setNames] = useState(() => defaultNames(nameHistory, game.players.length))
-  const [commanderHistory, setCommanderHistory] = useState(loadCommanderHistory)
+  const [commanderHistory, setCommanderHistory] = useState(() => demoFrame ? [] : loadCommanderHistory())
   const [commanders, setCommanders] = useState<Commander[][]>(() => game.players.map(() => []))
   // The seat currently picking a commander; one sub-step per player, plus one for a partner or background when it fits.
   const [commanderSeat, setCommanderSeat] = useState(0)
   const [commanderSlot, setCommanderSlot] = useState<0 | 1>(0)
   const [zoom, setZoom] = useState<{ seat: number; origin: HTMLElement; shown: boolean } | null>(null)
+  const [motionWarning, setMotionWarning] = useState('')
+  const motionRequest = useRef(0)
   const [bracket, setBracket] = useState<number | null>(null)
   const [damageTracking, setDamageTracking] = useState(true)
   // The pass zone remounts next to each new active player; keep keyboard focus on the button that moved it.
@@ -83,9 +91,11 @@ function Game() {
   // Re-renders when an open life change's window closes, so its running delta disappears.
   const [now, setNow] = useState(Date.now)
   const [reduceMotion] = useState(prefersReducedMotion)
+  // Once the 3D slabs are drawn, the flat CSS life areas become transparent over them.
+  const [slabs, setSlabs] = useState(false)
   const [revealed, setRevealed] = useState(0)
   const [scramble, setScramble] = useState<number[]>([])
-  useGameInputLock(game.phase === 'roll' || game.phase === 'game')
+  useGameInputLock(!demoFrame && (game.phase === 'roll' || game.phase === 'game'))
 
   useEffect(() => {
     const current = Date.now()
@@ -131,10 +141,13 @@ function Game() {
     }
   }, [game.rolls, game.phase, game.players.length, reduceMotion])
 
-  useEffect(() => saveGame(game), [game])
+  useEffect(() => {
+    if (!demoFrame) saveGame(game)
+  }, [game, demoFrame])
 
   // Record every press on a control, before and during the game, for debugging.
   useEffect(() => {
+    if (demoFrame) return
     installDebugConsole()
     const record = (event: MouseEvent) => {
       const label = clickedControlLabel(event.target)
@@ -142,7 +155,7 @@ function Game() {
     }
     document.addEventListener('click', record, true)
     return () => document.removeEventListener('click', record, true)
-  }, [])
+  }, [demoFrame])
 
   useEffect(() => {
     if (!toast) return
@@ -151,6 +164,25 @@ function Game() {
   }, [toast])
 
   const showToast = (text: string) => setToast((current) => ({ id: (current?.id ?? 0) + 1, text }))
+  const openCommander = (seat: number, origin: HTMLElement) => {
+    const requestId = ++motionRequest.current
+    setMotionWarning('')
+    if (window.matchMedia?.('(pointer: coarse)').matches) {
+      const sensor = window.DeviceOrientationEvent as (typeof DeviceOrientationEvent & { requestPermission?: () => Promise<PermissionState> }) | undefined
+      const warn = () => {
+        if (motionRequest.current === requestId) setMotionWarning('Motion unavailable. Use Rotate to adjust.')
+      }
+      if (!sensor) warn()
+      else if (sensor.requestPermission) {
+        try {
+          sensor.requestPermission().then((result) => { if (result !== 'granted') warn() }, warn)
+        } catch {
+          warn()
+        }
+      }
+    }
+    setZoom({ seat, origin, shown: false })
+  }
 
   if (game.phase === 'ended') {
     return <GameSummary game={game} onNewGame={() => {
@@ -329,7 +361,10 @@ function Game() {
           <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
           {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
         </header>
-        <section className="board" aria-label="Life totals">
+        <section className={slabs ? 'board has-slabs' : 'board'} aria-label="Life totals">
+          <Suspense fallback={null}>
+            <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={String(game.palette)} still={reduceMotion} onActive={setSlabs} />
+          </Suspense>
           {game.players.map(renderPlayer)}
           {damageSource && (
             <button
@@ -358,7 +393,7 @@ function Game() {
                 <svg className="pass-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
               </button>
               <button
-                className="undo"
+                className={`undo${demoFrame?.highlight === 'undo' ? ' demo-undo' : ''}`}
                 type="button"
                 aria-label={undoLabel(game)}
                 disabled={game.log.length === 0}
@@ -410,8 +445,8 @@ function Game() {
             type="button"
             inert={!!damage}
             aria-label={`Show ${player.name}'s ${player.commanders.length > 1 ? 'commanders' : 'commander'}, ${player.commanders.map((commander) => commander.name).join(' and ')}`}
-            style={{ transform: `rotate(${peekAngle(player.id)}deg)`, visibility: zoom?.seat === player.id && zoom.shown ? 'hidden' : undefined }}
-            onClick={(event) => setZoom({ seat: player.id, origin: event.currentTarget, shown: false })}
+            style={{ transform: `rotate(${peekAngle(player.id)}deg)`, visibility: (zoom?.seat === player.id && zoom.shown) || demoFrame?.zoomSeat === player.id ? 'hidden' : undefined }}
+            onClick={(event) => openCommander(player.id, event.currentTarget)}
           >
             <Suspense fallback={null}>
               {player.commanders.map((commander, index) => (
@@ -421,6 +456,7 @@ function Game() {
                   commander={commander}
                   still
                   variant="peek"
+                  onReady={onDemoCardReady ? () => onDemoCardReady(commander.id) : undefined}
                   className={index === 0 ? 'commander-peek-card' : `commander-peek-card second fan-${peekSide(player.id)}`}
                 />
               ))}
@@ -438,17 +474,31 @@ function Game() {
         )}
       </main>
 
-      {inGame && zoom && game.players[zoom.seat].commanders.length > 0 && (
+      {inGame && demoFrame?.zoomSeat !== undefined && (
+        <CommanderZoom
+          playerName={game.players[demoFrame.zoomSeat].name}
+          commanders={game.players[demoFrame.zoomSeat].commanders}
+          onSwap={() => {}}
+          origin={null}
+          originAngle={peekAngle(demoFrame.zoomSeat)}
+          still={reduceMotion}
+          trackMotion={false}
+          autoFocus={false}
+          onShown={() => {}}
+          onClose={() => {}}
+        />
+      )}
+      {inGame && !demoFrame && zoom && game.players[zoom.seat].commanders.length > 0 && (
         <CommanderZoom
           playerName={game.players[zoom.seat].name}
           commanders={game.players[zoom.seat].commanders}
           onSwap={() => dispatch({ type: 'swap-commanders', player: zoom.seat })}
           origin={zoom.origin}
           originAngle={peekAngle(zoom.seat)}
-          endAngle={zoomAngle(zoom.seat)}
           still={reduceMotion}
+          motionWarning={motionWarning}
           onShown={() => setZoom((current) => current && { ...current, shown: true })}
-          onClose={() => setZoom(null)}
+          onClose={() => { motionRequest.current += 1; setZoom(null) }}
         />
       )}
       </div>

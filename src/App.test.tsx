@@ -11,6 +11,9 @@ import { clearDebugLog, DEBUG_LOG_LIMIT, loadDebugLog, logDebugEvent } from './d
 import { canPair, pairingsOf, toCommander } from './scryfall'
 import { loadNameHistory, saveNameHistory } from './nameHistory'
 import { CARD_H, CARD_W, SLEEVE_H, SLEEVE_W, sleeveSlip } from './sleeve'
+import { demos, demoVariants, withDemoCommanders } from './demos'
+import { backgroundPairs, partnerPairs } from './demoCards'
+import { CommanderZoom } from './CommanderZoom'
 
 afterEach(() => {
   cleanup()
@@ -24,22 +27,23 @@ afterEach(() => {
 
 const FULL_REVEAL = 1000 + 3 * 600
 
+function demoStatus(scenario: string, status: 'ready' | 'error') {
+  const iframe = document.querySelector('iframe')
+  fireEvent(window, new MessageEvent('message', {
+    origin: window.location.origin, source: iframe?.contentWindow,
+    data: { type: 'sleeve-up-demo-status', scenario, status },
+  }))
+}
+
 it('opens the life counter from the landing page without clearing a saved game', async () => {
   const saved: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
   saveGame(saved)
   window.history.replaceState({}, '', '/')
   render(<Site />)
   expect(screen.getByRole('link', { name: /open life counter/i })).toHaveAttribute('href', '/play')
-  const video = screen.getByLabelText('Sleeve Up walkthrough')
-  expect(video).toHaveAttribute('autoplay')
-  expect(video.querySelector('source')).toHaveAttribute('src', '/demo/sleeve-up-walkthrough.mp4')
-  expect(video.querySelector('track[kind="captions"]')).toHaveAttribute('src', '/demo/sleeve-up-walkthrough.vtt')
-  const fullscreen = vi.fn().mockResolvedValue(undefined)
-  Object.defineProperty(video.parentElement, 'requestFullscreen', { value: fullscreen })
-  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: /watch full screen/i }))
-  expect(fullscreen).toHaveBeenCalledOnce()
-  fireEvent.error(video)
-  expect(screen.getByRole('status')).toHaveTextContent('The walkthrough could not be loaded')
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'Poison' }))
+  expect(document.querySelector('iframe')).toHaveAttribute('src', '/demo-preview?scenario=poison')
+  expect(document.querySelector('iframe')).toHaveAttribute('inert')
   expect(loadSavedGame()).toEqual(saved)
   cleanup()
   window.history.replaceState({}, '', '/play')
@@ -48,12 +52,213 @@ it('opens the life counter from the landing page without clearing a saved game',
   expect(screen.queryByRole('heading', { name: /good games/i })).not.toBeInTheDocument()
 })
 
-it('reports when full-screen playback is rejected', async () => {
+it('switches, pauses, advances and replays walkthroughs', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   render(<Site />)
-  const video = screen.getByLabelText('Sleeve Up walkthrough')
-  Object.defineProperty(video.parentElement, 'requestFullscreen', { value: vi.fn().mockRejectedValue(new Error('Denied')) })
-  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: /watch full screen/i }))
-  expect(screen.getByRole('status')).toHaveTextContent('Could not open full screen')
+  await user.click(screen.getByRole('button', { name: 'Poison' }))
+  expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled()
+  await act(() => vi.advanceTimersByTimeAsync(6000))
+  expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
+  fireEvent(window, new MessageEvent('message', {
+    origin: 'https://other.example', source: document.querySelector('iframe')?.contentWindow,
+    data: { type: 'sleeve-up-demo-status', scenario: 'poison', status: 'ready' },
+  }))
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled()
+  demoStatus('poison', 'ready')
+  await user.click(screen.getByRole('button', { name: 'Pause' }))
+  await act(() => vi.advanceTimersByTimeAsync(6000))
+  expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Next step' }))
+  expect(screen.getByText('Step 2 of 4')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Commander damage' }))
+  expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
+  demoStatus('commander-damage', 'ready')
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  expect(screen.getByText('Step 4 of 4')).toBeInTheDocument()
+  await act(() => vi.advanceTimersByTimeAsync(5000))
+  await act(() => vi.advanceTimersByTimeAsync(250))
+  await act(() => vi.advanceTimersByTimeAsync(100))
+  expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Next step' }))
+  await user.click(screen.getByRole('button', { name: 'Replay' }))
+  expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Commander damage' }))
+  expect(document.querySelector('iframe')).not.toBeInTheDocument()
+})
+
+it('uses the game rules for both lethal walkthroughs', () => {
+  const commander = demos.find((demo) => demo.id === 'commander-damage')!
+  const poison = demos.find((demo) => demo.id === 'poison')!
+  expect(elimination(commander.frames.at(-1)!.game, 2)).toBe('commander')
+  expect(commander.frames.at(-1)!.game.players[2].life).toBe(19)
+  expect(elimination(poison.frames.at(-1)!.game, 2)).toBe('poison')
+  expect(poison.frames.at(-1)!.game.players[2].life).toBe(40)
+})
+
+it('demonstrates undoing a turn pass and then a life change', () => {
+  const frames = demos.find((demo) => demo.id === 'undo')!.frames
+  expect(frames[1].game.players[2].life).toBe(32)
+  expect(frames[2].game.activePlayer).toBe(1)
+  expect(frames[3].game.activePlayer).toBe(0)
+  expect(frames[4].game.players[2].life).toBe(40)
+  expect(frames[4].game.log).toHaveLength(0)
+})
+
+it('offers distinct legal partner and Background pairs and avoids immediate repeats', async () => {
+  for (const pairs of [partnerPairs, backgroundPairs]) {
+    expect(pairs).toHaveLength(5)
+    expect(new Set(pairs.flat().map((card) => card.oracleId)).size).toBe(10)
+    for (const [first, second] of pairs) expect(canPair(first, second)).toBe(true)
+  }
+  expect(partnerPairs[0][0].id).toBe('144f04ea-6a74-4021-848b-f4bc4dc5ee27')
+  expect(demoVariants.background[1].frames.at(-1)!.game.players[0].commanders[0].name).toBe('Noble Heritage')
+  vi.spyOn(Math, 'random').mockReturnValue(0)
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  render(<Site />)
+  await user.click(screen.getByRole('button', { name: 'Partners' }))
+  expect(document.querySelector('iframe')).toHaveAttribute('src', '/demo-preview?scenario=partners&pair=0')
+  await user.click(screen.getByRole('button', { name: 'Partners' }))
+  await user.click(screen.getByRole('button', { name: 'Partners' }))
+  expect(document.querySelector('iframe')).toHaveAttribute('src', '/demo-preview?scenario=partners&pair=1')
+  expect(demoVariants.partners[1].frames[0].game.players[0].commanders[0].name).toBe('Krark, the Thumbless')
+})
+
+it('fills empty seats from the first 100 ranked commanders without duplicates', () => {
+  const ranked = Array.from({ length: 110 }, (_, index) => ({
+    ...partnerPairs[0][0], id: `printing-${index}`, oracleId: `card-${index}`, name: `Commander ${index}`,
+  }))
+  vi.spyOn(Math, 'random').mockReturnValue(0.999)
+  const result = withDemoCommanders(demoVariants.partners[0], ranked)
+  const zones = result.frames[0].game.players.map((player) => player.commanders)
+  expect(zones.every((zone) => zone.length > 0)).toBe(true)
+  expect(new Set(zones.flat().map((card) => card.oracleId)).size).toBe(5)
+  for (const zone of zones.slice(1)) expect(Number(zone[0].oracleId.replace('card-', ''))).toBeLessThan(100)
+  expect(result.frames[3].game.players.slice(1).map((player) => player.commanders)).toEqual(zones.slice(1))
+})
+
+it('shows a loading failure and lets the user retry', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  render(<Site />)
+  await user.click(screen.getByRole('button', { name: 'Poison' }))
+  const first = document.querySelector('iframe')
+  demoStatus('poison', 'error')
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not load')
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(screen.getByRole('status')).toHaveTextContent('Loading')
+  expect(document.querySelector('iframe')).not.toBe(first)
+})
+
+it('starts walkthroughs paused for reduced motion', async () => {
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }))
+  render(<Site />)
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'Poison' }))
+  demoStatus('poison', 'ready')
+  expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+  await act(() => vi.advanceTimersByTimeAsync(6000))
+  expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
+})
+
+it('points enlarged commanders toward the lower short edge, with a desktop right-edge default', () => {
+  vi.stubGlobal('innerWidth', 844)
+  vi.stubGlobal('innerHeight', 390)
+  const { container, rerender } = render(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} origin={null} originAngle={0} still onShown={() => {}} onClose={() => {}} />)
+  const box = container.querySelector('.commander-zoom-box')
+  expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-90deg)' })
+  vi.stubGlobal('innerWidth', 390)
+  vi.stubGlobal('innerHeight', 844)
+  fireEvent.resize(window)
+  expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-90deg)' })
+  for (const originAngle of [188, 172, 8, -8]) {
+    rerender(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} origin={null} originAngle={originAngle} still onShown={() => {}} onClose={() => {}} />)
+    const angle = Number(/rotate\((-?\d+)deg\)/.exec(box!.getAttribute('style') ?? '')?.[1])
+    expect(((angle % 360) + 360) % 360).toBe(270)
+  }
+  vi.stubGlobal('innerHeight', 390)
+  fireEvent.resize(window)
+  const squareAngle = Number(/rotate\((-?\d+)deg\)/.exec(box!.getAttribute('style') ?? '')?.[1])
+  expect(((squareAngle % 360) + 360) % 360).toBe(270)
+})
+
+it('follows device tilt and retains the last edge when nearly sideways', () => {
+  const orientation = Object.assign(new EventTarget(), { angle: 90 })
+  vi.stubGlobal('screen', { orientation })
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }))
+  vi.stubGlobal('innerWidth', 844)
+  vi.stubGlobal('innerHeight', 390)
+  const { container } = render(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} origin={null} originAngle={0} still onShown={() => {}} onClose={() => {}} />)
+  const box = container.querySelector('.commander-zoom-box')
+  expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-90deg)' })
+  const tilt = (beta: number) => {
+    const event = new Event('deviceorientation')
+    Object.defineProperty(event, 'beta', { value: beta })
+    fireEvent(window, event)
+  }
+  tilt(-45)
+  expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(90deg)' })
+  tilt(1)
+  expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(90deg)' })
+  tilt(45)
+  expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-90deg)' })
+  orientation.angle = 270
+  act(() => { orientation.dispatchEvent(new Event('change')) })
+  expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(90deg)' })
+})
+
+it('waits for images and keeps demo previews isolated from saved game, histories, debug log and input lock', async () => {
+  const saved: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  saveGame(saved)
+  saveNameHistory(['Alex', 'Blake', 'Casey', 'Drew'])
+  logDebugEvent({ kind: 'system', label: 'Original' }, saved)
+  const original = JSON.stringify(localStorage)
+  const cards = partnerPairs.flat().map((card) => ({
+    id: card.id, oracle_id: card.oracleId, name: card.name, set: card.set, set_name: card.setName,
+    collector_number: card.collectorNumber, released_at: card.released, oracle_text: 'Partner',
+    type_line: 'Legendary Creature', image_uris: { normal: card.imageUrl, art_crop: card.artUrl },
+  }))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: cards }) }))
+  const pending: { onload: (() => void) | null }[] = []
+  vi.stubGlobal('Image', class {
+    crossOrigin = ''
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    set src(_url: string) { pending.push(this) }
+  })
+  window.history.replaceState({}, '', '/demo-preview?scenario=poison')
+  render(<Site />)
+  await waitFor(() => expect(pending).toHaveLength(4))
+  expect(screen.queryByLabelText('Casey life total')).not.toBeInTheDocument()
+  await act(async () => { pending.slice(0, 3).forEach((image) => image.onload?.()) })
+  expect(screen.queryByLabelText('Casey life total')).not.toBeInTheDocument()
+  await act(async () => { pending[3].onload?.() })
+  await waitFor(() => expect(screen.getByLabelText('Casey life total')).toHaveTextContent('40'))
+  expect(screen.getByLabelText('Casey life total')).toHaveTextContent('40')
+  expect(document.documentElement).not.toHaveClass('input-locked')
+  expect(JSON.stringify(localStorage)).toBe(original)
+  fireEvent(window, new MessageEvent('message', {
+    origin: 'https://other.example', source: window.parent,
+    data: { type: 'sleeve-up-demo-step', scenario: 'poison', step: 3 },
+  }))
+  expect(screen.getByLabelText('Casey life total')).toHaveTextContent('40')
+  fireEvent(window, new MessageEvent('message', {
+    origin: window.location.origin, source: window.parent,
+    data: { type: 'sleeve-up-demo-step', scenario: 'poison', step: 3 },
+  }))
+  expect(screen.getByText('Out · poison')).toBeInTheDocument()
+  expect(JSON.stringify(localStorage)).toBe(original)
+})
+
+it('reports a ranked commander loading failure instead of starting the preview', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }))
+  const postMessage = vi.spyOn(window, 'postMessage').mockImplementation(() => {})
+  window.history.replaceState({}, '', '/demo-preview?scenario=poison')
+  render(<Site />)
+  await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+    { type: 'sleeve-up-demo-status', scenario: 'poison', status: 'error' }, window.location.origin,
+  ))
+  expect(screen.queryByLabelText('Casey life total')).not.toBeInTheDocument()
 })
 
 // d20 results 3, 5, 19 and 7: Player 3 rolls highest.
@@ -891,6 +1096,25 @@ it('picks a partner as a second card, swaps it to the front and remembers the pa
   const recent = screen.getByRole('list', { name: 'Recently used commanders' })
   await user.click(within(recent).getByRole('button', { name: /Tymna the Weaver \+ Kraum, Ludevic's Opus/ }))
   expect(screen.getByRole('button', { name: "Next: Player 1's partner" })).toBeInTheDocument()
+})
+
+it('requests motion permission on opening and offers manual rotation if denied', async () => {
+  const requestPermission = vi.fn().mockResolvedValue('denied')
+  vi.stubGlobal('DeviceOrientationEvent', { requestPermission })
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(pointer: coarse)' })))
+  const game = newGame()
+  game.players[0].commanders = [partnerPairs[0][0]]
+  saveGame({ ...game, phase: 'game', activePlayer: 0, startingPlayer: 0 })
+  const { container } = render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: "Show Player 1's commander, Tymna the Weaver" }))
+  expect(requestPermission).toHaveBeenCalledOnce()
+  await waitFor(() => expect(screen.getByText('Motion unavailable. Use Rotate to adjust.')).toBeInTheDocument())
+  const rotate = await screen.findByRole('button', { name: 'Rotate commander view 180 degrees' })
+  const box = container.querySelector('.commander-zoom-box')!
+  const before = box.getAttribute('style')
+  fireEvent.click(rotate)
+  expect(box.getAttribute('style')).not.toBe(before)
+  expect(rotate).toBeInTheDocument()
 })
 
 it('slips a card inside its sleeve without any corner sticking out', () => {
