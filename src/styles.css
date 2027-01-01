@@ -121,10 +121,6 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .undo.demo-undo { border-color: var(--yellow); color: var(--yellow); box-shadow: 0 0 0 .2rem var(--yellow); opacity: 1; }
 /* Damage menu. The sword opens it with this player as the source; it sits centered on the area's bottom edge, above the life zones. */
 .damage-open { position: absolute; z-index: 2; bottom: .35rem; left: 50%; transform: translateX(-50%); width: 2.25rem; height: 2.25rem; padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
-/* Non-active tiles: the centered total reaches close to the bottom, so the sword moves under the ± zone on the board-center side
-   (away from the commander peek in the outer corner). */
-.player-1:not(.active) .damage-open, .player-3:not(.active) .damage-open { left: 12.5%; }
-.player-2:not(.active) .damage-open, .player-4:not(.active) .damage-open { left: 87.5%; }
 .damage-open svg, .damage-close svg, .player-out svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* While open, the X replaces the sword at the center of the board, filled with the source's seat color. */
 .damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 3rem; height: 3rem; padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
