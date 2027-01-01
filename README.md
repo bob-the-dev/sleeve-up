@@ -37,4 +37,4 @@ The app is a static site: `npm run build` outputs `dist/`. It is hosted on Cloud
 - Output directory: `dist`
 - Node version: from `.node-version`
 
-`public/_redirects` rewrites direct `/play` requests to `index.html`. Other static hosts need an equivalent rewrite. `public/_headers` makes the HTML routes revalidate on every visit and caches the hashed files in `assets/` for a year.
+Cloudflare Pages' SPA fallback serves `index.html` for `/play` without changing the address. Do not redirect or proxy `/play` to `/index.html`: Cloudflare canonicalizes that URL to `/`. Other static hosts need an equivalent SPA fallback. `public/_headers` makes the HTML routes revalidate on every visit and caches the hashed files in `assets/` for a year.
