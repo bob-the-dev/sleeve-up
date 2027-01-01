@@ -75,6 +75,9 @@ const ETCH_H = 512
 const ETCH_DEPTH = 14
 /** How far the groove's wall on the key light's side shades its floor (CSS px). */
 const ETCH_SHADOW = 3
+/** Blur of the groove's depth (its sloped walls) and of its darkened floor's edge, as fractions of the font size. */
+const ETCH_SLOPE = 0.045
+const ETCH_FEATHER = 0.005
 /** How long the slabs take to slide off the board or back (ms). */
 const AWAY_MS = 700
 const STIFFNESS = 260
@@ -205,8 +208,8 @@ type Slab = {
 }
 
 /**
- * The slab's etched life total. Red: the groove (sharp). Green: its depth, blurred so the groove has sloped
- * walls. Drawn where the area's (transparent) DOM total sits, so it lines up exactly and follows the layout.
+ * The slab's etched life total. Red: the groove, slightly feathered so its edge is soft. Green: its depth, blurred
+ * so the groove has gently sloped walls. Drawn where the area's (transparent) DOM total sits, so it lines up exactly and follows the layout.
  */
 type Etch = { canvas: HTMLCanvasElement; texture: CanvasTexture; on: { value: number }; shadow: { value: Vector2 }; key: string }
 
@@ -265,10 +268,10 @@ function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
   const baseline = y + (total.offsetHeight - (ascent + metrics.fontBoundingBoxDescent)) / 2 + ascent
   const center = x + total.offsetWidth / 2
   context.globalCompositeOperation = 'lighter'
-  context.filter = `blur(${(size * 0.04 * ETCH_W) / w}px)`
+  context.filter = `blur(${(size * ETCH_SLOPE * ETCH_W) / w}px)`
   context.fillStyle = '#00ff00'
   context.fillText(text, center, baseline)
-  context.filter = 'none'
+  context.filter = `blur(${(size * ETCH_FEATHER * ETCH_W) / w}px)`
   context.fillStyle = '#ff0000'
   context.fillText(text, center, baseline)
   etch.texture.needsUpdate = true
