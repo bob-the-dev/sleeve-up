@@ -19,11 +19,11 @@ const CELL_H = Math.round(CELL * Math.sqrt(3) / 2);
 /** Distance from the center to a face: the die rests on the table this far below its center. */
 export const INRADIUS = 0.7947;
 /** Center to the farthest (rounded) corner, measured from `d20Geometry()`: the die is twice this across. */
-export const CIRCUMRADIUS = 0.864;
+export const CIRCUMRADIUS = 0.9145;
 /** Each face is split into (DETAIL + 1)² triangles, so the rounded edges and corners are smooth. */
 const DETAIL = 10;
 /** How sharp the edges are: lower is rounder (a sphere at 1, the flat icosahedron at infinity). */
-const SHARPNESS = 11;
+const SHARPNESS = 18;
 
 export type Face = { normal: Vector3; up: Vector3; corners: [Vector3, Vector3, Vector3] };
 

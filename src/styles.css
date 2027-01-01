@@ -280,22 +280,26 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 
 /* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time. */
 /* Starting-player roll: each seat shows a scrambling d20 that settles one seat at a time.
-   The 3D commander card first covers the d20, then slides to the side when that seat's result is revealed,
-   and the result moves to the middle of the space left beside it. */
+   The 3D commander card first covers the d20, then slides aside when that seat's result is revealed, leaving
+   room for the die at the seat's leading edge. */
 .roll-reveal {
-  /* The slot is 1.33× the area's inner height, so the card floats beyond its area; the 4:5 width leaves room to sway. */
-  --slot-h: calc(((100cqh - var(--board-gap)) / 2 - .5rem - 4px) * 1.33);
-  --slot-w: calc(var(--slot-h) * .8);
+  /* Life-size: the sleeved card is 68mm wide on an iPhone 14 (about 6.04 CSS px per mm), so it overflows its seat.
+     The 3D card uses 1/1.3 of its slot's width (FIT in CommanderCard3D.tsx); the 4:5 slot leaves room to sway. */
+  --card-w: 411px;
+  --slot-w: calc(var(--card-w) * 1.3);
+  --slot-h: calc(var(--slot-w) / .8);
+  --die-w: min(151px, (100cqh - var(--board-gap)) / 2 * .84);
+  --die-space: calc(var(--die-w) + 1.5rem);
   position: relative; height: 100%; width: 100%;
 }
 .roll-value, .commander-3d { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: left .55s cubic-bezier(.2, .8, .2, 1), transform .55s cubic-bezier(.2, .8, .2, 1); }
-.roll-reveal.revealed .roll-value { left: calc((100% - var(--slot-w)) / 2); }
-.roll-reveal.revealed .commander-3d { left: 100%; transform: translate(-100%, -50%); }
+.roll-reveal.revealed .roll-value { left: calc(var(--die-space) / 2); }
+.roll-reveal.revealed .commander-3d { left: calc(var(--die-space) - (var(--slot-w) - var(--card-w)) / 2); transform: translate(0, -50%); }
 .commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; }
 .commander-3d canvas { display: block; position: absolute; inset: 0; }
 /* A partner or background fans out behind the first card. */
 .commander-3d.second { z-index: 0; transform: translate(-50%, -50%) translateX(-22%) rotate(-9deg); }
-.roll-reveal.revealed .commander-3d.second { transform: translate(-100%, -50%) translateX(-22%) rotate(-9deg); }
+.roll-reveal.revealed .commander-3d.second { transform: translate(0, -50%) translateX(22%) rotate(9deg); }
 .commander-3d img, .commander-3d-back { position: absolute; inset: 5% auto 5% 50%; height: 90%; aspect-ratio: 63 / 88; transform: translateX(-50%); border-radius: 5.3% / 3.8%; object-fit: cover; }
 .commander-3d-back { background: var(--app-bg); border: .15rem solid var(--yellow); }
 .roll-value { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; }
@@ -303,7 +307,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .roll-value { z-index: 2; }
 /* The die is 25mm across on an iPhone 14 (460ppi at 3x: about 6.04 CSS px per mm), as long as the seat is tall enough.
    CSS mm assume 96dpi, so a phone would show "25mm" at about 16mm. */
-.roll-die { position: relative; width: min(151px, (100cqh - var(--board-gap)) / 2 * .84); aspect-ratio: 1; pointer-events: none; }
+.roll-die { position: relative; width: var(--die-w); aspect-ratio: 1; pointer-events: none; }
 .roll-die-up { position: absolute; left: 50%; top: 0; }
 /* The thrown dice: one canvas over the whole board, above the cards, below the Reroll and Start buttons. */
 .dice-tray { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
