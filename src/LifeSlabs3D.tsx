@@ -72,10 +72,11 @@ const SHIMMER_STRETCH = 1.9
 /** The life total is etched into the slab: this canvas (per slab) is stretched over its top face. */
 const ETCH_W = 1024
 const ETCH_H = 512
-/** How deep the etched grooves look (bump height at the bottom of a groove). */
-const ETCH_DEPTH = 14
-/** How far the groove's wall on the key light's side shades its floor (CSS px). */
-const ETCH_SHADOW = 3
+/** How deep the etched grooves look (bump height at the bottom of a groove), as a fraction of the font size. Like the
+ * slopes, it scales with the number, so the etch looks the same on any screen (14 px for a 114 px total on an iPhone 14). */
+const ETCH_DEPTH = 0.123
+/** How far the groove's wall on the key light's side shades its floor, as a fraction of the font size. */
+const ETCH_SHADOW = 0.026
 /** Blur of the groove's depth (its sloped walls) and of its darkened floor's edge, as fractions of the font size. */
 const ETCH_SLOPE = 0.05
 const ETCH_FEATHER = 0.009
@@ -212,7 +213,7 @@ type Slab = {
  * The slab's etched life total. Red: the groove, slightly feathered so its edge is soft. Green: its depth, blurred
  * so the groove has gently sloped walls. Drawn where the area's (transparent) DOM total sits, so it lines up exactly and follows the layout.
  */
-type Etch = { canvas: HTMLCanvasElement; texture: CanvasTexture; on: { value: number }; shadow: { value: Vector2 }; key: string }
+type Etch = { canvas: HTMLCanvasElement; texture: CanvasTexture; on: { value: number }; depth: { value: number }; shadow: { value: Vector2 }; key: string }
 
 function createEtch(): Etch {
   const canvas = document.createElement('canvas')
@@ -221,7 +222,7 @@ function createEtch(): Etch {
   const texture = new CanvasTexture(canvas)
   texture.colorSpace = NoColorSpace
   texture.anisotropy = 4
-  return { canvas, texture, on: { value: 0 }, shadow: { value: new Vector2() }, key: '' }
+  return { canvas, texture, on: { value: 0 }, depth: { value: 0 }, shadow: { value: new Vector2() }, key: '' }
 }
 
 /** Redraws the etched total when it (or where it sits on the card) changes. */
@@ -248,28 +249,33 @@ function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
   const key = [text, font, x, y, total.offsetWidth, total.offsetHeight, w, h].join('|')
   if (key === etch.key) return false
   etch.key = key
+  const size = parseFloat(style.fontSize)
+  etch.depth.value = ETCH_DEPTH * size
   // Toward the key light in the slab's UVs (u right, v up from its player's view; the top seats are turned round).
-  const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar(turned ? -ETCH_SHADOW : ETCH_SHADOW)
+  const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar((turned ? -ETCH_SHADOW : ETCH_SHADOW) * size)
   etch.shadow.value.set(toLight.x / w, toLight.y / h)
-  const context = etch.canvas.getContext('2d')!
-  context.setTransform(1, 0, 0, 1, 0, 0)
-  context.globalCompositeOperation = 'source-over'
+  // Drawn at the card's own proportions, so the blur is as wide as it is tall, then stretched over the etch canvas, which
+  // covers the whole card whatever its size (the texture is stretched back over the slab).
+  const scale = ETCH_W / w
+  const layer = document.createElement('canvas')
+  layer.width = ETCH_W
+  layer.height = Math.max(1, Math.round(h * scale))
+  const context = layer.getContext('2d')!
   context.fillStyle = '#000'
-  context.fillRect(0, 0, ETCH_W, ETCH_H)
-  // The canvas covers the whole card, whatever its size (the texture is stretched back over the slab).
-  context.setTransform(ETCH_W / w, 0, 0, ETCH_H / h, 0, 0)
+  context.fillRect(0, 0, layer.width, layer.height)
+  context.setTransform(scale, 0, 0, scale, 0, 0)
   context.font = font
   context.textAlign = 'center'
   context.textBaseline = 'alphabetic'
   // Like CSS with line-height 1: the font's ascent and descent are centered in the line box.
   const metrics = context.measureText(text)
-  const size = parseFloat(style.fontSize)
   const ascent = metrics.fontBoundingBoxAscent
   const baseline = y + (total.offsetHeight - (ascent + metrics.fontBoundingBoxDescent)) / 2 + ascent
   const center = x + total.offsetWidth / 2
   context.globalCompositeOperation = 'lighter'
-  fillBlurred(context, (size * ETCH_SLOPE * ETCH_W) / w, '#00ff00', (shapes) => shapes.fillText(text, center, baseline))
-  fillBlurred(context, (size * ETCH_FEATHER * ETCH_W) / w, '#ff0000', (shapes) => shapes.fillText(text, center, baseline))
+  fillBlurred(context, size * ETCH_SLOPE * scale, '#00ff00', (shapes) => shapes.fillText(text, center, baseline))
+  fillBlurred(context, size * ETCH_FEATHER * scale, '#ff0000', (shapes) => shapes.fillText(text, center, baseline))
+  etch.canvas.getContext('2d')!.drawImage(layer, 0, 0, ETCH_W, ETCH_H)
   etch.texture.needsUpdate = true
   etch.on.value = 1
   return true
@@ -281,7 +287,7 @@ function etchShader(material: MeshPhysicalMaterial, etch: Etch) {
     Object.assign(shader.uniforms, {
       etchMap: { value: etch.texture },
       etchOn: etch.on,
-      etchDepth: { value: ETCH_DEPTH },
+      etchDepth: etch.depth,
       etchShadow: etch.shadow,
     })
     shader.vertexShader = shader.vertexShader
