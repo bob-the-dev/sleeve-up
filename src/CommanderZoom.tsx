@@ -37,7 +37,7 @@ const CLEARANCE = 0.3
 const EASING = 'cubic-bezier(.2, .8, .2, 1)'
 /** Above the slabs, the player areas and the close layer (30), below the swap and flip buttons (32). */
 const LIFTED_Z = '31'
-/** The table's controls fade out first (`.board.zooming` in styles.css, .2s); then the cards move. */
+/** The pass zone fades out first (`.board.zooming` in styles.css, .2s); then the cards move. */
 const HIDE_MS = 200
 const GROUNDED = 'drop-shadow(0 0 0 rgb(0 0 0 / 0))'
 const LIFTED = 'drop-shadow(0 0 2.5rem rgb(0 0 0 / .75))'

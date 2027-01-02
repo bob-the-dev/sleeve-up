@@ -86,6 +86,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .has-slabs > .player-card::before { display: none; }
 /* The slabs etch the life totals into their top faces (LifeSlabs3D); the DOM totals stay for layout and screen readers. */
 .has-slabs > .player-card > .player-body > .life-total, .has-slabs > .player-card .life-value > .life-total { color: transparent; text-shadow: none; }
+/* The slabs engrave the +, − and sword icons (and the sword's ring) too; the buttons stay as invisible tap targets. */
+.has-slabs > .player-card .life-zone { opacity: 1; }
+.has-slabs > .player-card :is(.life-zone, .damage-open) > svg { visibility: hidden; }
+.has-slabs > .player-card .damage-open { border-color: transparent; background: transparent; }
 /* With slabs, dimmed seats darken the slab itself (LifeSlabs3D) rather than a flat overlay on top of it. */
 .has-slabs > .player-card.roll-loser, .has-slabs > .player-card.eliminated { box-shadow: none; border-color: transparent; }
 /* Strongest at the bottom center (from the player's point of view), fading out toward the top. */
@@ -431,10 +435,12 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* Rendered inside the board (so the lifted seat can sit between the close layer and the buttons) but covering the whole
    game screen: the board sits .5rem from its top and bottom and 2.5rem from its short edges. */
 .board:has(> .commander-zoom) { z-index: 4; }
-/* While a command zone is lifted, the table's controls fade out (before the cards move, HIDE_MS in CommanderZoom.tsx)
-   and the transparent .commander-zoom layer takes every tap; they come back once the cards are back under their slab. */
-.board .life-zone, .board .damage-open, .board > .pass-zone { transition: opacity .2s; }
-.board.zooming .life-zone, .board.zooming .damage-open, .board.zooming > .pass-zone { opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s .2s; }
+/* While a command zone is lifted, the pass zone fades out (before the cards move, HIDE_MS in CommanderZoom.tsx) and the
+   transparent .commander-zoom layer takes every tap; the seats' +, − and sword stay visible but inert. Everything comes
+   back once the cards are back under their slab. */
+.board > .pass-zone { transition: opacity .2s; }
+.board.zooming > .pass-zone { opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s .2s; }
+.board.zooming .life-zone, .board.zooming .damage-open { pointer-events: none; }
 .commander-zoom, .commander-zoom-controls { position: absolute; inset: -.5rem -2.5rem; container-type: size; }
 .commander-zoom { z-index: 30; cursor: pointer; }
 .commander-zoom-controls { z-index: 32; pointer-events: none; }

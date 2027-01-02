@@ -80,6 +80,13 @@ const ETCH_SHADOW = 0.026
 /** Blur of the groove's depth (its sloped walls) and of its darkened floor's edge, as fractions of the font size. */
 const ETCH_SLOPE = 0.05
 const ETCH_FEATHER = 0.009
+/** The +, − and sword icons are engraved too (from the buttons' own SVG paths), scaled by the icon's size instead: a
+ * little wider than the drawn stroke, shallower than the digits, with proportionally softer walls. */
+const ICON_STROKE = 1.6
+const ICON_DEPTH = 0.2
+const ICON_SHADOW = 0.06
+const ICON_SLOPE = 0.055
+const ICON_FEATHER = 0.015
 /** How long the slabs take to slide off the board or back (ms). */
 const AWAY_MS = 700
 const STIFFNESS = 260
@@ -207,6 +214,7 @@ type Slab = {
   tiltY: Spring
   twist: Spring
   etch: Etch
+  icons: Etch
 }
 
 /**
@@ -281,14 +289,110 @@ function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
   return true
 }
 
+/** Where an element's border box sits on the card, from its player's point of view (offsets ignore the seats' turn). */
+function boxOnCard(element: HTMLElement, card: HTMLElement) {
+  let x = card.clientLeft
+  let y = card.clientTop
+  for (let current: HTMLElement | null = element; current && current !== card; current = current.offsetParent as HTMLElement | null) {
+    x += current.offsetLeft
+    y += current.offsetTop
+  }
+  // Offsets also ignore the element's own transform (the sword button is centered with translateX(-50%)).
+  const transform = getComputedStyle(element).transform
+  if (transform && transform !== 'none') {
+    const matrix = new DOMMatrix(transform)
+    x += matrix.e
+    y += matrix.f
+  }
+  return { x, y, w: element.offsetWidth, h: element.offsetHeight }
+}
+
+/** Redraws the engraved +, − and sword icons when they or the card change. */
+function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
+  const w = card.offsetWidth
+  const h = card.offsetHeight
+  const glyphs = w && h ? [...card.querySelectorAll<SVGSVGElement>('.life-zone > svg, .damage-open > svg')] : []
+  const shapes = glyphs.map((svg) => {
+    const button = svg.parentElement as HTMLElement
+    const box = boxOnCard(button, card)
+    const style = getComputedStyle(button)
+    const size = parseFloat(getComputedStyle(svg).width) || 0
+    const x = box.x + box.w / 2
+    // The buttons center their icon, except the active square's, which sit at the bottom.
+    const y = style.alignItems === 'flex-end'
+      ? box.y + box.h - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom) - size / 2
+      : box.y + box.h / 2
+    const stroke = parseFloat(getComputedStyle(svg).strokeWidth) || 2
+    const parts = [...svg.querySelectorAll('path, circle')].map((part) => part instanceof SVGCircleElement
+      ? { circle: [part.cx.baseVal.value, part.cy.baseVal.value, part.r.baseVal.value], d: '' }
+      : { circle: null, d: part.getAttribute('d') ?? '' })
+    return { x, y, size, stroke, parts }
+  })
+  const key = JSON.stringify([w, h, shapes])
+  if (key === icons.key) return false
+  icons.key = key
+  const size = Math.max(0, ...shapes.map((shape) => shape.size))
+  icons.depth.value = ICON_DEPTH * size
+  const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar((turned ? -ICON_SHADOW : ICON_SHADOW) * size)
+  icons.shadow.value.set(w ? toLight.x / w : 0, h ? toLight.y / h : 0)
+  const context = icons.canvas.getContext('2d')!
+  context.setTransform(1, 0, 0, 1, 0, 0)
+  context.fillStyle = '#000'
+  context.fillRect(0, 0, ETCH_W, ETCH_H)
+  if (!shapes.length) {
+    icons.texture.needsUpdate = true
+    return true
+  }
+  // Drawn at the card's own proportions (so blurs are round), then stretched over the etch canvas, like the total.
+  const scale = ETCH_W / w
+  const layer = document.createElement('canvas')
+  layer.width = ETCH_W
+  layer.height = Math.max(1, Math.round(h * scale))
+  const drawing = layer.getContext('2d')!
+  drawing.fillStyle = '#000'
+  drawing.fillRect(0, 0, layer.width, layer.height)
+  drawing.setTransform(scale, 0, 0, scale, 0, 0)
+  drawing.globalCompositeOperation = 'lighter'
+  const engrave = (target: CanvasRenderingContext2D) => {
+    const base = target.getTransform()
+    target.strokeStyle = '#000'
+    target.lineCap = 'round'
+    target.lineJoin = 'round'
+    for (const shape of shapes) {
+      // The icons are drawn on a 24-unit grid.
+      const unit = shape.size / 24
+      target.setTransform(base.translate(shape.x - shape.size / 2, shape.y - shape.size / 2).scale(unit))
+      target.lineWidth = shape.stroke * ICON_STROKE
+      for (const part of shape.parts) {
+        if (part.circle) {
+          const [cx, cy, r] = part.circle
+          target.beginPath()
+          target.arc(cx, cy, r, 0, Math.PI * 2)
+          target.stroke()
+        } else target.stroke(new Path2D(part.d))
+      }
+    }
+    target.setTransform(base)
+  }
+  fillBlurred(drawing, size * ICON_SLOPE * scale, '#00ff00', engrave)
+  fillBlurred(drawing, Math.max(0.5, size * ICON_FEATHER * scale), '#ff0000', engrave)
+  context.drawImage(layer, 0, 0, ETCH_W, ETCH_H)
+  icons.texture.needsUpdate = true
+  return true
+}
+
 /** Etches the life total into the slab's top face: unpainted, in the slab's own color, recessed with sloped walls. */
-function etchShader(material: MeshPhysicalMaterial, etch: Etch) {
+function etchShader(material: MeshPhysicalMaterial, etch: Etch, icons: Etch) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       etchMap: { value: etch.texture },
       etchOn: etch.on,
       etchDepth: etch.depth,
       etchShadow: etch.shadow,
+      iconMap: { value: icons.texture },
+      iconOn: icons.on,
+      iconDepth: icons.depth,
+      iconShadow: icons.shadow,
     })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vSlabZ;')
@@ -301,19 +405,31 @@ varying float vSlabZ;
 uniform sampler2D etchMap;
 uniform float etchOn;
 uniform float etchDepth;
-uniform vec2 etchShadow;`,
+uniform vec2 etchShadow;
+uniform sampler2D iconMap;
+uniform float iconOn;
+uniform float iconDepth;
+uniform vec2 iconShadow;
+// The total's and the icons' grooves: x is the groove (feathered), y its depth (blurred into sloped walls).
+vec2 etchAt(vec2 uv) {
+  return max(etchOn * texture2D(etchMap, uv).rg, iconOn * texture2D(iconMap, uv).rg);
+}
+float etchHeight(vec2 uv) {
+  return -etchDepth * etchOn * texture2D(etchMap, uv).g - iconDepth * iconOn * texture2D(iconMap, uv).g;
+}`,
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
 // Only on the flat top face (z = 0), not the bevel and walls, whose UVs run on past it.
-float etchTop = etchOn * step(-0.5, vSlabZ);
-vec4 etchTexel = texture2D(etchMap, vMapUv);
-float etchGroove = etchTexel.r * etchTop;
+float etchTop = step(-0.5, vSlabZ);
+vec2 etchTexel = etchAt(vMapUv);
+float etchGroove = etchTexel.x * etchTop;
 // The floor gets less light than the surface, lies in the shadow of the wall on the light's side, and darkens
 // toward the walls.
-float etchShaded = etchGroove * (1.0 - texture2D(etchMap, vMapUv + etchShadow).g);
-float etchCavity = etchGroove * (1.0 - etchTexel.g);
+float etchWall = max(etchOn * texture2D(etchMap, vMapUv + etchShadow).g, iconOn * texture2D(iconMap, vMapUv + iconShadow).g);
+float etchShaded = etchGroove * (1.0 - etchWall);
+float etchCavity = etchGroove * (1.0 - etchTexel.y);
 diffuseColor.rgb *= 1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity;`,
       )
       .replace(
@@ -322,8 +438,8 @@ diffuseColor.rgb *= 1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavi
 if (etchTop > 0.0) {
   vec2 etchDx = dFdx(vMapUv);
   vec2 etchDy = dFdy(vMapUv);
-  float etchH = -etchDepth * texture2D(etchMap, vMapUv).g;
-  vec2 etchSlope = vec2(-etchDepth * texture2D(etchMap, vMapUv + etchDx).g - etchH, -etchDepth * texture2D(etchMap, vMapUv + etchDy).g - etchH);
+  float etchH = etchHeight(vMapUv);
+  vec2 etchSlope = vec2(etchHeight(vMapUv + etchDx) - etchH, etchHeight(vMapUv + etchDy) - etchH);
   normal = perturbNormalArb(-vViewPosition, normal, etchSlope, faceDirection);
 }`,
       )
@@ -464,8 +580,9 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       mesh.rotation.order = 'ZYX'
       scene.add(mesh)
       const etch = createEtch()
-      etchShader(material, etch)
-      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch }
+      const icons = createEtch()
+      etchShader(material, etch, icons)
+      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch, icons }
       slabs[seat] = slab
       return slab
     }
@@ -544,7 +661,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
     let disposed = false
     document.fonts?.ready.then(() => {
       if (disposed) return
-      for (const slab of slabs) if (slab) slab.etch.key = '-'
+      for (const slab of slabs) if (slab) slab.etch.key = slab.icons.key = '-'
     })
 
     let last = performance.now()
@@ -571,6 +688,15 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
           dirty = true
         }
         if (updateEtch(slab.etch, card, seat < 2)) dirty = true
+        if (updateIcons(slab.icons, card, seat < 2)) dirty = true
+        // The engraved icons follow their buttons' CSS fade (hidden while a command zone is lifted).
+        const button = card.querySelector<HTMLElement>('.life-zone, .damage-open')
+        const buttonStyle = button && getComputedStyle(button)
+        const iconsOn = buttonStyle && buttonStyle.visibility !== 'hidden' ? Number(buttonStyle.opacity) : 0
+        if (slab.icons.on.value !== iconsOn) {
+          slab.icons.on.value = iconsOn
+          dirty = true
+        }
         const x = card.offsetLeft + w / 2 - width / 2
         // The top row slides up and the bottom row down, fully past the canvas's bleed.
         const slide = easeInOut(gone) * (height / 2 + h / 2 + BLEED + DEPTH) * (seat < 2 ? 1 : -1)
@@ -652,6 +778,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
         slab?.mesh.geometry.dispose()
         slab?.mesh.material.dispose()
         slab?.etch.texture.dispose()
+        slab?.icons.texture.dispose()
       }
       floor.geometry.dispose()
       floor.material.dispose()
