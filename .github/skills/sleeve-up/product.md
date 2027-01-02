@@ -77,7 +77,8 @@ Longer term, it should also help the group revisit the agreed bracket after the 
 
 App preferences live in a Settings dialog, separate from the game actions in ☰. It opens from the wordmark on the left edge during the game. It holds:
 
-- Names: show or hide player names and commander names on the life totals, separately. Remembered on the device across games.
+- Names: show or hide player names and commander names on the life totals, separately. Remembered on the device across games. The landing page's demos never show names.
+- Card size: screens don't report their physical size, so cards and slabs use a per-device estimate. Players can hold a real Magic card against a 63 mm outline and adjust (slider, − / +, Reset) until they match; remembered on the device.
 - Player colors: change any player's tile color during the game.
 - Copy debug log, and a link to the home page.
 

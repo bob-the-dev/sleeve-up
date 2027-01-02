@@ -4,7 +4,9 @@
   /* One real millimeter in CSS px. Browsers don't know the screen's physical size, so estimate it per device type:
      monitors come close to CSS mm (96 px per inch), tablets show about 5.2 CSS px per mm (iPad), phones about 6.04
      (iPhone 14: 460 ppi at 3x). */
-  --mm: 1mm;
+  --mm-estimate: 1mm;
+  /* Settings' card-size calibration sets --mm-calibrated on the root element. */
+  --mm: var(--mm-calibrated, var(--mm-estimate));
   /* The commander card (63 × 88 mm) in its sleeve (66 × 91 mm), life-size on the table and enlarged alike. */
   --card-w: calc(66 * var(--mm));
   --card-h: calc(91 * var(--mm));
@@ -326,8 +328,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
    like the seat itself (same grid cell, width and rotation) and stays on from the roll into the game. The 3D card slides
    in from off screen while the dice roll and comes to rest near the area's top corner nearest the board's center (from
    the player's view); in game the slab slides back over it, leaving it showing in the gaps and beside the active square. */
-@media (pointer: coarse) { :root { --mm: 5.2px; } }
-@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 600px) { :root { --mm: 6.04px; } }
+@media (pointer: coarse) { :root { --mm-estimate: 5.2px; } }
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 600px) { :root { --mm-estimate: 6.04px; } }
 /* The landing page's demo stands for a phone (iPhone 14 Plus: 926 px on the long side at 6.04 px per mm), whatever screen
    shows it: scale its millimeter to the mock screen (the iframe plus the island inset, about 2.5rem) so cards and slabs
    keep the phone's proportions. */
@@ -584,6 +586,13 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
 .commander-change .setup-top h1, .settings .setup-top h1 { margin: 0; }
 .settings h2 { margin: 0 0 .6rem; color: var(--gray); font-size: .62rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .settings section { margin-bottom: 1.1rem; }
+.settings-calibrate p { margin: 0 0 .6rem; color: var(--gray); font-size: .8rem; line-height: 1.4; }
+/* A real card's width (63 mm) at the current millimeter; players hold a card against it. */
+.settings-card { width: calc(63 * var(--mm)); max-width: 100%; height: 3rem; margin: 0 auto .6rem; display: grid; place-items: center; border: 2px solid var(--yellow); border-bottom: 0; border-radius: calc(3 * var(--mm)) calc(3 * var(--mm)) 0 0; color: var(--yellow); font-size: .75rem; font-weight: 700; }
+.settings-calibrate-row { display: flex; align-items: center; gap: .5rem; }
+.settings-calibrate-row input { flex: 1; accent-color: var(--yellow); }
+.settings-calibrate-row .secondary-button { display: grid; place-items: center; width: 2.75rem; min-height: 2.75rem; padding: 0; font-size: 1.1rem; }
+.settings-calibrate-row .text-button { flex: none; }
 .settings-links { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .settings-links .secondary-button { width: auto; min-height: 2.75rem; padding: 0 1rem; }
 .settings-links a { text-decoration: none; }

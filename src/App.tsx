@@ -21,6 +21,10 @@ import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander 
 import { TileColorPicker } from './TileColorPicker'
 import { Settings } from './Settings'
 import { defaultPreferences, loadPreferences, savePreferences } from './preferences'
+import type { Preferences } from './preferences'
+
+/** The landing page's demos show no player or commander names on the life totals. */
+const demoPreferences: Preferences = { ...defaultPreferences, playerNames: false, commanderNames: false }
 import { useGameInputLock } from './useGameInputLock'
 import type { DemoFrame } from './demos'
 
@@ -163,8 +167,14 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   // The seat whose menu opened the commander change dialog, while it is open.
   const [changingSeat, setChangingSeat] = useState<number | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [preferences, setPreferences] = useState(() => (demoFrame ? defaultPreferences : loadPreferences()))
+  const [preferences, setPreferences] = useState(() => (demoFrame ? demoPreferences : loadPreferences()))
   // The dialogs need typing and scrolling, which the lock blocks.
+  useEffect(() => {
+    if (demoFrame) return
+    const root = document.documentElement.style
+    if (preferences.mm === null) root.removeProperty('--mm-calibrated')
+    else root.setProperty('--mm-calibrated', `${preferences.mm}px`)
+  }, [demoFrame, preferences.mm])
   useGameInputLock(!demoFrame && changingSeat === null && !settingsOpen && (game.phase === 'roll' || game.phase === 'game'))
 
   useEffect(() => {
