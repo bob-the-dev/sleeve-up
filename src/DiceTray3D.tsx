@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Body, ContactMaterial, ConvexPolyhedron, Material as PhysicsMaterial, Plane, Vec3, World } from "cannon-es";
 import {
   AmbientLight,
   DirectionalLight,
@@ -13,9 +12,10 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import { CIRCUMRADIUS, d20Geometry, d20Material, type Face, icosahedronHull, INRADIUS, shadowTexture, studioTexture } from "./d20";
+import { CIRCUMRADIUS, d20Geometry, d20Material, type Face, INRADIUS, shadowTexture, studioTexture } from "./d20";
 import { hasWebGL } from "./webgl";
 import { planPlacement, type Shove } from "./diePlacement";
+import { CEILING, simulate, STEP } from "./dieThrow";
 
 type Props = {
   /** Each seat's result: the face that ends up on top. */
@@ -44,16 +44,11 @@ type Props = {
 const FOV = 30;
 /** The throw starts this long after `go` (ms). */
 const THROW_DELAY = 150;
-const STEP = 1 / 120;
-/** The throw is cut short after this long, even if a die still rolls (seconds). */
-const MAX_THROW = 2.5;
 /** A revealed die is picked up and placed in its slot over this long, while the slot slides into place (ms). */
 const PLACE_MS = 550;
 /** Once the roll is decided, the winning number lights up over this long (ms), after its die is put down. */
 const GLOW_MS = 600;
-const GRAVITY = 90;
-const CEILING = 4;
-/** The canvas bleeds this far past the board (see `.dice-tray canvas`), so dice in the air or against its edges aren't cut off (px). */
+/** Minimum canvas bleed past the board, for dice in the air or against its edges (px). */
 const BLEED = 96;
 
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
@@ -142,26 +137,43 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
     let halfW = 1;
     let halfH = 1;
     let depth = 1;
+    let bleedY = BLEED;
     const measure = () => {
       const width = element.clientWidth;
       const height = element.clientHeight;
       const slot = board.querySelector<HTMLElement>("[data-die-seat]");
       const across = slot?.offsetWidth || 80;
       const tan = Math.tan((FOV / 2) * (Math.PI / 180));
+      const rect = element.getBoundingClientRect();
+      const origin = markers[0].getBoundingClientRect();
+      const x = markers[1].getBoundingClientRect();
+      const dx = x.left - origin.left;
+      const dy = x.top - origin.top;
+      const screenScale = Math.hypot(dx, dy) / 100 || 1;
+      const marginX = (Math.max(rect.left, window.innerWidth - rect.right, 0) + 2) / screenScale;
+      const marginY = (Math.max(rect.top, window.innerHeight - rect.bottom, 0) + 2) / screenScale;
+      const rotated = Math.abs(dy) > Math.abs(dx);
+      const bleedX = Math.max(BLEED, rotated ? marginY : marginX);
+      bleedY = Math.max(BLEED, rotated ? marginX : marginY);
+      Object.assign(renderer.domElement.style, {
+        left: `${-bleedX}px`, top: `${-bleedY}px`,
+        width: `${width + 2 * bleedX}px`, height: `${height + 2 * bleedY}px`,
+      });
       // The table plane exactly fills the canvas, which is the board plus its bleed on every side.
       const scale = (pixels: number) => {
         unit = pixels;
         halfW = width / 2 / unit;
         halfH = height / 2 / unit;
-        depth = (halfH + BLEED / unit) / tan;
+        depth = (halfH + bleedY / unit) / tan;
       };
       scale(across / (2 * CIRCUMRADIUS));
       // A resting die is nearer the camera than the table, so it looks larger by depth / (depth − INRADIUS).
       scale(across / (2 * CIRCUMRADIUS) / (depth / (depth - INRADIUS)));
       camera.position.set(0, 0, depth);
-      camera.aspect = (width + 2 * BLEED) / (height + 2 * BLEED);
+      camera.aspect = (width + 2 * bleedX) / (height + 2 * bleedY);
+      camera.far = Math.max(100, depth + CEILING + 10);
       camera.updateProjectionMatrix();
-      renderer.setSize(width + 2 * BLEED, height + 2 * BLEED, false);
+      renderer.setSize(width + 2 * bleedX, height + 2 * bleedY, false);
     };
     /** Where each seat's slot is now (it slides when the result is revealed) and which way its player reads. */
     const seats = (): (Seat | null)[] => {
@@ -263,6 +275,7 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       renderer.setAnimationLoop(null);
       cancelAnimationFrame(glowFrame);
       observer.disconnect();
+      window.removeEventListener("resize", resize);
       for (const die of dice) {
         die.dispose();
         die.shadowMaterial.dispose();
@@ -288,15 +301,17 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       drawn = true;
       ready.current();
     };
-    const observer = new ResizeObserver(() => {
+    const resize = () => {
       measure();
       if (finished) {
         placeInSlots();
         render();
       }
       drawFirst();
-    });
+    };
+    const observer = new ResizeObserver(resize);
     observer.observe(element);
+    window.addEventListener("resize", resize);
     drawFirst();
     if (still) return disposeAll;
 
@@ -313,7 +328,7 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       dice.forEach((die, seat) => {
         if (from[seat]) die.rest = restingOn(die.face, from[seat].up);
       });
-      throws = simulate(from, halfW, halfH);
+      throws = simulate(from, halfW, halfH, bleedY / unit);
       last = throws.frames - 1;
       throwEnd = throws.frames * STEP * 1000;
       ({ order, shoves } = planPlacement(
@@ -402,84 +417,4 @@ export default function DiceTray3D({ rolls, colors, revealed, onSettled, onReady
       <span className="dice-tray-marker" style={{ left: 0, top: 100 }} />
     </div>
   ) : null;
-}
-
-/**
- * Throws one die per seat from that player's edge across the board and records every step until all dice rest (or
- * MAX_THROW passes). The board's edges are walls; dice collide with each other.
- */
-function simulate(seats: readonly (Seat | null)[], halfW: number, halfH: number) {
-  const world = new World({ gravity: new Vec3(0, 0, -GRAVITY) });
-  const table = new PhysicsMaterial("table");
-  const wall = new PhysicsMaterial("wall");
-  const die = new PhysicsMaterial("die");
-  world.addContactMaterial(new ContactMaterial(table, die, { friction: 0.35, restitution: 0.32 }));
-  world.addContactMaterial(new ContactMaterial(wall, die, { friction: 0.1, restitution: 0.55 }));
-  world.addContactMaterial(new ContactMaterial(die, die, { friction: 0.2, restitution: 0.45 }));
-
-  const addPlane = (material: PhysicsMaterial, normal: Vec3, at: Vec3) => {
-    const body = new Body({ mass: 0, material, shape: new Plane(), position: at });
-    body.quaternion.setFromVectors(new Vec3(0, 0, 1), normal);
-    world.addBody(body);
-  };
-  addPlane(table, new Vec3(0, 0, 1), new Vec3(0, 0, 0));
-  addPlane(wall, new Vec3(0, 0, -1), new Vec3(0, 0, CEILING));
-  addPlane(wall, new Vec3(1, 0, 0), new Vec3(-halfW, 0, 0));
-  addPlane(wall, new Vec3(-1, 0, 0), new Vec3(halfW, 0, 0));
-  addPlane(wall, new Vec3(0, 1, 0), new Vec3(0, -halfH, 0));
-  addPlane(wall, new Vec3(0, -1, 0), new Vec3(0, halfH, 0));
-
-  const hull = icosahedronHull();
-  const shape = new ConvexPolyhedron({ vertices: hull.vertices.map((v) => new Vec3(v.x, v.y, v.z)), faces: hull.faces });
-  const random = (spread: number) => (Math.random() * 2 - 1) * spread;
-  const bodies = seats.map((seat, index) => {
-    // From the player's own edge (their "down"), toward the far side and a little toward the middle.
-    const up = seat?.up ?? new Vector3(0, index < 2 ? -1 : 1, 0);
-    const x = Math.max(-halfW + 1.5, Math.min(halfW - 1.5, (seat?.center.x ?? 0) + random(0.8)));
-    const y = -up.y * (halfH - 1.4);
-    const body = new Body({
-      mass: 1,
-      material: die,
-      shape,
-      position: new Vec3(x, y, 2 + Math.random()),
-      linearDamping: 0.12,
-      angularDamping: 0.18,
-    });
-    body.quaternion.setFromEuler(random(Math.PI), random(Math.PI), random(Math.PI));
-    const speed = 17 + Math.random() * 6;
-    const aim = new Vec3(-x * 0.08 + random(0.35), up.y, 0);
-    aim.normalize();
-    body.velocity.set(aim.x * speed, aim.y * speed, 3 + Math.random() * 3);
-    body.angularVelocity.set(random(20), random(20), random(20));
-    world.addBody(body);
-    return body;
-  });
-
-  const steps = Math.round(MAX_THROW / STEP);
-  const record = bodies.map(() => new Float32Array(steps * 7));
-  let frames = 0;
-  let calm = 0;
-  while (frames < steps) {
-    world.step(STEP);
-    bodies.forEach((body, index) => {
-      record[index].set(
-        [body.position.x, body.position.y, body.position.z, body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w],
-        frames * 7,
-      );
-    });
-    frames += 1;
-    const resting = bodies.every((body) => body.velocity.length() < 0.2 && body.angularVelocity.length() < 0.4);
-    calm = resting ? calm + 1 : 0;
-    if (calm > 15) break;
-  }
-
-  const pose = (index: number, frame: number) => {
-    const data = record[index];
-    const offset = frame * 7;
-    return {
-      position: new Vector3(data[offset], data[offset + 1], data[offset + 2]),
-      quaternion: new Quaternion(data[offset + 3], data[offset + 4], data[offset + 5], data[offset + 6]),
-    };
-  };
-  return { frames, pose };
 }

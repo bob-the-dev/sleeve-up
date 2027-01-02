@@ -383,11 +383,11 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .table-card-open:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
 .roll-reveal, .roll-callout { --die-w: min(151px, var(--tile-h) * .84); --die-space: calc(var(--die-w) + 1.5rem); }
 .roll-value { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: left .55s cubic-bezier(.2, .8, .2, 1), transform .55s cubic-bezier(.2, .8, .2, 1); }
-.commander-3d { --card-side: calc(var(--card-inset) - (var(--slot-w) - var(--card-w)) / 2 + var(--nudge-x, 0px)); position: absolute; top: calc(var(--card-inset) - (var(--slot-h) - var(--card-h)) / 2 + var(--nudge-y, 0px)); right: var(--card-side); animation: card-slide-in 1.4s cubic-bezier(.2, .8, .2, 1) both; }
+.commander-3d { --card-side: calc(var(--card-inset) - (var(--slot-w) - var(--card-w)) / 2 + var(--nudge-x, 0px)); position: absolute; top: calc(var(--card-inset) - (var(--slot-h) - var(--card-h)) / 2 + var(--nudge-y, 0px)); right: var(--card-side); animation: card-slide-in-left 1.4s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes card-slide-in { from { translate: 100vmax 0; } }
 @keyframes card-slide-in-left { from { translate: -100vmax 0; } }
 /* Cards keep to the side of the area nearest the board's center (from the player's view); the die takes the other side. */
-.table-seat.center-left .commander-3d { right: auto; left: var(--card-side); animation-name: card-slide-in-left; }
+.table-seat.center-left .commander-3d { right: auto; left: var(--card-side); animation-name: card-slide-in; }
 /* Already in place once the game is on (also when a game resumes). */
 .table-seat.in-game .commander-3d { animation: none; }
 .roll-reveal.revealed .roll-value { left: calc(var(--die-space) / 2); }
@@ -415,8 +415,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .roll-die-up { position: absolute; left: 50%; top: 0; }
 /* The thrown dice: one canvas over the whole board, above the cards, below the Reroll and Start buttons. */
 .dice-tray { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
-/* Bleeds 96px past the board (BLEED in DiceTray3D.tsx) so dice in the air or at its edges aren't cut off. */
-.dice-tray canvas { position: absolute; inset: -96px; width: calc(100% + 192px); height: calc(100% + 192px); }
+/* Sized by DiceTray3D to cover the viewport and leave room around the board. */
+.dice-tray canvas { position: absolute; }
 .dice-tray-marker { position: absolute; width: 0; height: 0; }
 /* The die shows the number; keep it for assistive technology only. */
 .roll-value:has(.roll-die) > .life-total { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
