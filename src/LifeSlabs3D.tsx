@@ -22,6 +22,7 @@ import {
   WebGLRenderer,
 } from 'three'
 import { hasWebGL } from './webgl'
+import { fillBlurred } from './canvasBlur'
 
 type Props = {
   /** Each seat's life total; a change makes that seat's slab react. */
@@ -252,7 +253,6 @@ function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
   etch.shadow.value.set(toLight.x / w, toLight.y / h)
   const context = etch.canvas.getContext('2d')!
   context.setTransform(1, 0, 0, 1, 0, 0)
-  context.filter = 'none'
   context.globalCompositeOperation = 'source-over'
   context.fillStyle = '#000'
   context.fillRect(0, 0, ETCH_W, ETCH_H)
@@ -268,12 +268,8 @@ function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
   const baseline = y + (total.offsetHeight - (ascent + metrics.fontBoundingBoxDescent)) / 2 + ascent
   const center = x + total.offsetWidth / 2
   context.globalCompositeOperation = 'lighter'
-  context.filter = `blur(${(size * ETCH_SLOPE * ETCH_W) / w}px)`
-  context.fillStyle = '#00ff00'
-  context.fillText(text, center, baseline)
-  context.filter = `blur(${(size * ETCH_FEATHER * ETCH_W) / w}px)`
-  context.fillStyle = '#ff0000'
-  context.fillText(text, center, baseline)
+  fillBlurred(context, (size * ETCH_SLOPE * ETCH_W) / w, '#00ff00', (shapes) => shapes.fillText(text, center, baseline))
+  fillBlurred(context, (size * ETCH_FEATHER * ETCH_W) / w, '#ff0000', (shapes) => shapes.fillText(text, center, baseline))
   etch.texture.needsUpdate = true
   etch.on.value = 1
   return true

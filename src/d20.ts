@@ -8,6 +8,7 @@ import {
   Triangle,
   Vector3,
 } from "three";
+import { fillBlurred } from "./canvasBlur";
 
 /** The d20's look and shape, shared by every 3D die. The die has circumradius 1 before rounding. */
 
@@ -145,9 +146,7 @@ function engravingTexture() {
   const context = canvas.getContext("2d")!;
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.filter = `blur(${0.012 * CELL}px)`;
-  context.fillStyle = "#000000";
-  drawNumbers(context);
+  fillBlurred(context, 0.012 * CELL, "#000000", drawNumbers);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = NoColorSpace;
   texture.anisotropy = 4;
@@ -161,10 +160,8 @@ function engravingTexture() {
 function haloTexture() {
   const canvas = atlasCanvas();
   const context = canvas.getContext("2d")!;
-  context.filter = `blur(${0.05 * CELL}px)`;
-  context.fillStyle = "#ffffff";
-  drawNumbers(context);
-  drawNumbers(context);
+  fillBlurred(context, 0.05 * CELL, "#ffffff", drawNumbers);
+  fillBlurred(context, 0.05 * CELL, "#ffffff", drawNumbers);
   const mask = atlasCanvas();
   const masking = mask.getContext("2d")!;
   for (let value = 1; value <= 20; value++) {
@@ -178,7 +175,6 @@ function haloTexture() {
     masking.fillStyle = gradient;
     masking.fillRect(x - CELL / 2, y - CELL_H, CELL, 2 * CELL_H);
   }
-  context.filter = "none";
   context.globalCompositeOperation = "destination-in";
   context.drawImage(mask, 0, 0);
   const texture = new CanvasTexture(canvas);
@@ -199,9 +195,7 @@ export function studioTexture() {
   context.fillStyle = sky;
   context.fillRect(0, 0, 512, 256);
   const light = (x: number, y: number, w: number, h: number, alpha: number) => {
-    context.fillStyle = `rgba(255, 255, 255, ${alpha})`;
-    context.filter = "blur(6px)";
-    context.fillRect(x, y, w, h);
+    fillBlurred(context, 6, `rgba(255, 255, 255, ${alpha})`, (shapes) => shapes.fillRect(x, y, w, h));
   };
   light(150, 40, 160, 60, 1);
   light(380, 70, 50, 90, 0.8);
