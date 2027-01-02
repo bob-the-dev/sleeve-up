@@ -215,7 +215,8 @@ type Slab = {
   twist: Spring
   etch: Etch
   icons: Etch
-  panels: PanelEtch
+  meters: Etch
+  meterTime: { value: number }
 }
 
 /**
@@ -223,7 +224,6 @@ type Slab = {
  * so the groove has gently sloped walls. Drawn where the area's (transparent) DOM total sits, so it lines up exactly and follows the layout.
  */
 type Etch = { canvas: HTMLCanvasElement; texture: CanvasTexture; on: { value: number }; depth: { value: number }; shadow: { value: Vector2 }; key: string }
-type PanelEtch = Etch & { relief: HTMLCanvasElement; reliefKey: string }
 
 function createEtch(): Etch {
   const canvas = document.createElement('canvas')
@@ -239,7 +239,7 @@ function createEtch(): Etch {
 function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
   const w = card.offsetWidth
   const h = card.offsetHeight
-  const totals = w && h ? [...card.querySelectorAll<HTMLElement>('.life-value > .life-total, .player-body > .life-total, .damage-life, .tracker-count')] : []
+  const totals = w && h ? [...card.querySelectorAll<HTMLElement>('.life-value > .life-total, .player-body > .life-total, .damage-life, .tracker-count, .self-damage-prompt > span')] : []
   if (!totals.length) {
     if (etch.key === '') return false
     etch.key = ''
@@ -320,7 +320,7 @@ function boxOnCard(element: HTMLElement, card: HTMLElement) {
   return { x, y, w: element.offsetWidth, h: element.offsetHeight }
 }
 
-/** Redraws the engraved controls and damage-type icons when their layout changes. */
+/** Redraws the engraved controls, damage-type icons and meter grooves when their layout changes. */
 function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
   const w = card.offsetWidth
   const h = card.offsetHeight
@@ -343,10 +343,14 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
       : { circle: null, d: part.getAttribute('d') ?? '' })
     return { x, y, size, stroke, parts, clip }
   })
-  const key = JSON.stringify([w, h, shapes])
+  const meters = w && h ? [...card.querySelectorAll<HTMLElement>('.tracker-meter')].map((meter) => {
+    const viewport = meter.closest<HTMLElement>('.damage-tracker-viewport')
+    return { ...boxOnCard(meter, card), clip: viewport ? boxOnCard(viewport, card) : null }
+  }) : []
+  const key = JSON.stringify([w, h, shapes, meters])
   if (key === icons.key) return false
   icons.key = key
-  const size = Math.max(0, ...shapes.map((shape) => shape.size))
+  const size = Math.max(0, ...shapes.map((shape) => shape.size), ...meters.map((meter) => meter.h))
   icons.depth.value = ICON_DEPTH * size
   const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar((turned ? -ICON_SHADOW : ICON_SHADOW) * size)
   icons.shadow.value.set(w ? toLight.x / w : 0, h ? toLight.y / h : 0)
@@ -354,7 +358,7 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
   context.setTransform(1, 0, 0, 1, 0, 0)
   context.fillStyle = '#000'
   context.fillRect(0, 0, ETCH_W, ETCH_H)
-  if (!shapes.length) {
+  if (!shapes.length && !meters.length) {
     icons.texture.needsUpdate = true
     return true
   }
@@ -395,6 +399,18 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
       target.restore()
     }
     target.setTransform(base)
+    for (const meter of meters) {
+      target.save()
+      if (meter.clip) {
+        target.beginPath()
+        target.rect(meter.clip.x, meter.clip.y, meter.clip.w, meter.clip.h)
+        target.clip()
+      }
+      target.beginPath()
+      target.roundRect(meter.x, meter.y, meter.w, meter.h, meter.h / 2)
+      target.fill()
+      target.restore()
+    }
   }
   fillBlurred(drawing, size * ICON_SLOPE * scale, '#00ff00', engrave)
   fillBlurred(drawing, Math.max(0.5, size * ICON_FEATHER * scale), '#ff0000', engrave)
@@ -403,89 +419,52 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
   return true
 }
 
-/** Recessed commander/poison wells follow the clipped carousel. */
-function updatePanels(panels: PanelEtch, card: HTMLElement, turned: boolean, now: number, still: boolean) {
+/** Colors the recessed meter floors in slab UVs, following carousel and fill-width transitions. */
+function updateMeterFills(meters: Etch, card: HTMLElement) {
   const w = card.offsetWidth
   const h = card.offsetHeight
-  const viewport = card.querySelector<HTMLElement>('.damage-tracker-viewport')
-  const clip = viewport ? boxOnCard(viewport, card) : null
-  const shapes = viewport && clip ? [...viewport.querySelectorAll<HTMLElement>('.tracker-commander, .tracker-poison')].map((tracker) => ({
-    ...boxOnCard(tracker, card),
-    poison: tracker.classList.contains('tracker-poison'),
-    fill: parseFloat(getComputedStyle(tracker).getPropertyValue('--fill')) / 100,
-    radius: parseFloat(getComputedStyle(tracker).borderRadius) || 0,
-  })) : []
-  const moving = !still && clip && shapes.some((shape) =>
-    shape.fill > 0 && shape.fill < 1 && shape.x < clip.x + clip.w && shape.x + shape.w > clip.x)
-  const phase = moving ? Math.floor(now / 100) : 0
-  const key = JSON.stringify([w, h, clip, shapes, phase])
-  if (key === panels.key) return false
-  panels.key = key
-  panels.on.value = shapes.length ? 1 : 0
-  panels.depth.value = Math.min(w, h) * 0.045
-  const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar((turned ? -1 : 1) * Math.min(w, h) * 0.012)
-  panels.shadow.value.set(w ? toLight.x / w : 0, h ? toLight.y / h : 0)
-  const context = panels.canvas.getContext('2d')!
+  const shapes = w && h ? [...card.querySelectorAll<HTMLElement>('.tracker-meter')].map((meter) => {
+    const fill = meter.querySelector<HTMLElement>('.tracker-meter-fill')!
+    const viewport = meter.closest<HTMLElement>('.damage-tracker-viewport')
+    return {
+      ...boxOnCard(meter, card),
+      clip: viewport ? boxOnCard(viewport, card) : null,
+      width: parseFloat(getComputedStyle(fill).width) || 0,
+      color: card.classList.contains('eliminated') ? '#0000ff' : meter.closest('.tracker-poison') ? '#00ff00' : '#ff0000',
+    }
+  }) : []
+  const key = JSON.stringify([w, h, shapes])
+  if (key === meters.key) return false
+  meters.key = key
+  meters.on.value = Number(shapes.some((shape) => shape.width > 0 && (!shape.clip
+    || (shape.x < shape.clip.x + shape.clip.w && shape.x + shape.width > shape.clip.x))))
+  const context = meters.canvas.getContext('2d')!
+  context.setTransform(1, 0, 0, 1, 0, 0)
   context.fillStyle = '#000'
   context.fillRect(0, 0, ETCH_W, ETCH_H)
-  if (clip && w && h) {
-    const scale = ETCH_W / w
-    const reliefKey = JSON.stringify([w, h, clip, shapes.map(({ x, y, w, h, radius }) => [x, y, w, h, radius])])
-    if (reliefKey !== panels.reliefKey) {
-      panels.reliefKey = reliefKey
-      panels.relief.width = ETCH_W
-      panels.relief.height = Math.max(1, Math.round(h * scale))
-      const relief = panels.relief.getContext('2d')!
-      relief.fillStyle = '#000'
-      relief.fillRect(0, 0, panels.relief.width, panels.relief.height)
-      relief.setTransform(scale, 0, 0, scale, 0, 0)
-      relief.beginPath()
-      relief.rect(clip.x, clip.y, clip.w, clip.h)
-      relief.clip()
-      relief.globalCompositeOperation = 'lighter'
-      fillBlurred(relief, Math.min(w, h) * 0.012 * scale, '#ff0000', (target) => {
-        for (const shape of shapes) {
-          target.beginPath()
-          target.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
-          target.fill()
-        }
-      })
-    }
-    context.drawImage(panels.relief, 0, 0, ETCH_W, ETCH_H)
-    context.save()
+  if (w && h) {
     context.setTransform(ETCH_W / w, 0, 0, ETCH_H / h, 0, 0)
-    context.beginPath()
-    context.rect(clip.x, clip.y, clip.w, clip.h)
-    context.clip()
-    context.globalCompositeOperation = 'lighter'
     for (const shape of shapes) {
-      if (shape.fill <= 0) continue
       context.save()
-      context.beginPath()
-      context.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
-      context.clip()
-      context.fillStyle = shape.poison ? '#00ffff' : '#00ff00'
-      const surface = shape.y + shape.h * (1 - shape.fill)
-      const amplitude = Math.min(3, shape.h * 0.025, shape.h * shape.fill, shape.h * (1 - shape.fill))
-      context.beginPath()
-      context.moveTo(shape.x, shape.y + shape.h)
-      for (let i = 0; i <= 24; i++) {
-        const x = shape.x + shape.w * i / 24
-        context.lineTo(x, surface + amplitude * Math.sin(i / 24 * Math.PI * 2 + phase * 0.18))
+      if (shape.clip) {
+        context.beginPath()
+        context.rect(shape.clip.x, shape.clip.y, shape.clip.w, shape.clip.h)
+        context.clip()
       }
-      context.lineTo(shape.x + shape.w, shape.y + shape.h)
-      context.closePath()
-      context.fill()
+      context.beginPath()
+      context.roundRect(shape.x, shape.y, shape.w, shape.h, shape.h / 2)
+      context.clip()
+      context.fillStyle = shape.color
+      context.fillRect(shape.x, shape.y, shape.width, shape.h)
       context.restore()
     }
-    context.restore()
   }
-  panels.texture.needsUpdate = true
+  meters.texture.needsUpdate = true
   return true
 }
 
 /** Etches the life total into the slab's top face: unpainted, in the slab's own color, recessed with sloped walls. */
-function etchShader(material: MeshPhysicalMaterial, etch: Etch, icons: Etch, panels: Etch) {
+function etchShader(material: MeshPhysicalMaterial, etch: Etch, icons: Etch, meters: Etch, meterTime: { value: number }) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       etchMap: { value: etch.texture },
@@ -496,10 +475,8 @@ function etchShader(material: MeshPhysicalMaterial, etch: Etch, icons: Etch, pan
       iconOn: icons.on,
       iconDepth: icons.depth,
       iconShadow: icons.shadow,
-      panelMap: { value: panels.texture },
-      panelOn: panels.on,
-      panelDepth: panels.depth,
-      panelShadow: panels.shadow,
+      meterMap: { value: meters.texture },
+      meterTime,
     })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vSlabZ;')
@@ -517,18 +494,14 @@ uniform sampler2D iconMap;
 uniform float iconOn;
 uniform float iconDepth;
 uniform vec2 iconShadow;
-uniform sampler2D panelMap;
-uniform float panelOn;
-uniform float panelDepth;
-uniform vec2 panelShadow;
+uniform sampler2D meterMap;
+uniform float meterTime;
 // The total's and the icons' grooves: x is the groove (feathered), y its depth (blurred into sloped walls).
 vec2 etchAt(vec2 uv) {
   return max(etchOn * texture2D(etchMap, uv).rg, iconOn * texture2D(iconMap, uv).rg);
 }
 float etchHeight(vec2 uv) {
-  vec4 panel = texture2D(panelMap, uv);
-  return -etchDepth * etchOn * texture2D(etchMap, uv).g - iconDepth * iconOn * texture2D(iconMap, uv).g
-    - panelDepth * panelOn * panel.r;
+  return -etchDepth * etchOn * texture2D(etchMap, uv).g - iconDepth * iconOn * texture2D(iconMap, uv).g;
 }`,
       )
       .replace(
@@ -543,16 +516,14 @@ float etchGroove = etchTexel.x * etchTop;
 float etchWall = max(etchOn * texture2D(etchMap, vMapUv + etchShadow).g, iconOn * texture2D(iconMap, vMapUv + iconShadow).g);
 float etchShaded = etchGroove * (1.0 - etchWall);
 float etchCavity = etchGroove * (1.0 - etchTexel.y);
-vec4 panel = panelOn * texture2D(panelMap, vMapUv) * etchTop;
-vec4 panelLight = panelOn * texture2D(panelMap, vMapUv + panelShadow) * etchTop;
-// Liquid uses green; poison also uses blue to distinguish it from commander damage.
-float panelEdge = max(0.0, panel.r - panelLight.r);
-float poisonFill = min(panel.g, panel.b);
-float commanderFill = max(panel.g - panel.b, 0.0);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.004, 0.008), 0.8 * commanderFill);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.48, 0.18), 0.55 * poisonFill);
-diffuseColor.rgb *= (1.0 - 0.16 * panel.r - 0.28 * panelEdge)
-  * (1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity);`,
+float grooveLight = 1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity;
+diffuseColor.rgb *= grooveLight;
+vec3 meter = texture2D(meterMap, vMapUv).rgb * etchTop;
+float meterCoverage = clamp(meter.r + meter.g + meter.b, 0.0, 1.0);
+float sheen = 0.92 + 0.08 * sin(vMapUv.x * 36.0 - meterTime * 2.0);
+vec3 meterColor = meter.r * vec3(0.33, 0.014, 0.023)
+  + meter.g * vec3(0.028, 0.34, 0.058) + meter.b * vec3(0.24);
+diffuseColor.rgb = diffuseColor.rgb * (1.0 - meterCoverage) + meterColor * grooveLight * sheen;`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -703,9 +674,10 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       scene.add(mesh)
       const etch = createEtch()
       const icons = createEtch()
-      const panels: PanelEtch = { ...createEtch(), relief: document.createElement('canvas'), reliefKey: '' }
-      etchShader(material, etch, icons, panels)
-      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch, icons, panels }
+      const meters = createEtch()
+      const meterTime = { value: 0 }
+      etchShader(material, etch, icons, meters, meterTime)
+      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch, icons, meters, meterTime }
       slabs[seat] = slab
       return slab
     }
@@ -751,10 +723,11 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       const canvasWidth = width + 2 * BLEED
       const canvasHeight = height + 2 * BLEED
       const spread = -(1 / BOTTOM_SCALE - 1) / (DEPTH + 2 * BEVEL)
-      // Depth maps Z_NEAR to -1 and the floor (a little below it) to +1 in clip space; w stays positive in between.
+      // Allow tilted and lifted corners closer to the camera while keeping the projection's w positive.
+      const zNear = Math.min(100, Math.max(Z_NEAR, Math.hypot(width, height) * 0.1))
       const zFar = floorZ - 10
-      const a = -(2 + spread * (Z_NEAR + zFar)) / (Z_NEAR - zFar)
-      const b = -(1 + spread * Z_NEAR) - a * Z_NEAR
+      const a = -(2 + spread * (zNear + zFar)) / (zNear - zFar)
+      const b = -(1 + spread * zNear) - a * zNear
       camera.position.set(0, 0, CAMERA_Z)
       camera.updateMatrixWorld()
       camera.projectionMatrix.set(
@@ -812,7 +785,11 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
         }
         if (updateEtch(slab.etch, card, seat < 2)) dirty = true
         if (updateIcons(slab.icons, card, seat < 2)) dirty = true
-        if (updatePanels(slab.panels, card, seat < 2, now, still)) dirty = true
+        if (updateMeterFills(slab.meters, card)) dirty = true
+        if (!still && slab.meters.on.value) {
+          slab.meterTime.value = now / 1000
+          dirty = true
+        }
         const button = card.querySelector<HTMLElement>('.life-zone, .damage-open, .tracker-step, .tracker-chevron')
         const buttonStyle = button && getComputedStyle(button)
         const iconsOn = buttonStyle && buttonStyle.visibility !== 'hidden' ? Number(buttonStyle.opacity) : 0
@@ -841,6 +818,12 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
         slab.mesh.rotation.x = slab.tiltX.value
         slab.mesh.rotation.y = slab.tiltY.value
         slab.mesh.rotation.z = facing + slab.twist.value
+        // Lift the tilted slab just enough to keep its lowest corner above the shadow-receiving table.
+        const cy = Math.cos(slab.tiltY.value)
+        const lowest = -Math.abs(Math.sin(slab.tiltY.value)) * w / 2
+          - Math.abs(cy * Math.sin(slab.tiltX.value)) * h / 2
+          - (DEPTH + 2 * BEVEL) * Math.max(0, cy * Math.cos(slab.tiltX.value))
+        slab.mesh.position.z = Math.max(0, -DEPTH - 2 * BEVEL - lowest)
         // Dimmed seats darken the slab itself (like the flat areas' dark overlay) instead of a flat layer on top.
         const dimTarget = card.classList.contains('roll-loser') || card.classList.contains('eliminated') ? 1 : 0
         if (slab.dim !== dimTarget) {
@@ -902,7 +885,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
         slab?.mesh.material.dispose()
         slab?.etch.texture.dispose()
         slab?.icons.texture.dispose()
-        slab?.panels.texture.dispose()
+        slab?.meters.texture.dispose()
       }
       floor.geometry.dispose()
       floor.material.dispose()

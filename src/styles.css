@@ -58,13 +58,14 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* Opaque black tags, so they read the same over the table cards as over the bare table. */
 .game-side > * { padding: .55rem .3rem; border-radius: .375rem; background: var(--black); }
 .game-side > :empty, .game-side > [aria-hidden="true"] { visibility: hidden; }
-.game-side .round-counter { margin: 0; }
+.game-side .round-counter { margin: 0; flex-shrink: 0; }
+.game-side :is(.turn-summary, .damage-summary) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .game-header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: 0 .4rem .35rem; }
 .game-header > div { display: flex; align-items: center; gap: 1rem; }
-.game-meta, .turn-summary, .round-counter { font-size: .68rem; color: var(--gray); }
+.game-meta, .turn-summary, .damage-summary, .round-counter { font-size: .68rem; color: var(--gray); }
 .game-meta { overflow-wrap: anywhere; }
-.turn-summary { color: var(--yellow); white-space: nowrap; }
-.board { flex: 1; min-height: 0; position: relative; isolation: isolate; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: var(--board-gap); container-type: size; --board-gap: .75rem; }
+.turn-summary, .damage-summary { color: var(--yellow); white-space: nowrap; }
+.board { grid-column: 2; flex: 1; min-height: 0; position: relative; isolation: isolate; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: var(--board-gap); container-type: size; --board-gap: .75rem; }
 /* The areas (slabs) are at most 55mm in any direction, a little narrower than a card, and at most 2:1. They keep to the
    board's center. Unregistered properties, so the container units resolve against the board where they are used. */
 .board {
@@ -128,6 +129,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .life-zone-minus { left: 0; }
 .life-zone-plus { right: 0; }
 .player-card.active .life-zone { align-items: flex-end; padding-bottom: calc(.7875 * var(--control-unit)); }
+.player-card.active .player-body:has(.damage-open) .life-zone { padding-bottom: calc(1.0375 * var(--control-unit)); }
 /* Same size on every card (based on the board, not the card): Blinker's digits are .637em tall, so .628 of a tile's
    height makes them 40% of it (30% on the active tile, .471); three digits (1.5em wide) still fit the active square. */
 /* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
@@ -160,9 +162,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .undo:disabled, .pass-turn:disabled { opacity: 1; color: rgb(255 255 255 / .3); border-color: rgb(255 255 255 / .12); }
 .undo.demo-undo { border-color: var(--yellow); color: var(--yellow); box-shadow: 0 0 0 .2rem var(--yellow); opacity: 1; }
 /* Damage menu. The sword opens it with this player as the source; it sits centered on the area's bottom edge, above the life zones. */
-.damage-open { position: absolute; z-index: 2; bottom: calc(.35 * var(--control-unit)); left: 50%; transform: translateX(-50%); width: calc(2.25 * var(--control-unit)); height: calc(2.25 * var(--control-unit)); padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
+.damage-open { position: absolute; z-index: 2; bottom: calc(.35 * var(--control-unit)); left: 50%; transform: translateX(-50%); width: calc(2.75 * var(--control-unit)); height: calc(2.75 * var(--control-unit)); padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
 .damage-open svg, .damage-close svg, .player-out svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.damage-open svg { width: calc(1.125 * var(--control-unit)); height: calc(1.125 * var(--control-unit)); }
+.damage-open svg { width: calc(2.25 * var(--control-unit)); height: calc(2.25 * var(--control-unit)); flex: none; }
 /* While open, the X replaces the sword at the center of the board, filled with the source's seat color. */
 .damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: calc(3 * var(--control-unit)); height: calc(3 * var(--control-unit)); padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
 .damage-close svg { width: calc(1.375 * var(--control-unit)); height: calc(1.375 * var(--control-unit)); stroke-width: 2.75; }
@@ -177,8 +179,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .damage-tracker-viewport { height: 100%; margin-inline: calc(2.1 * var(--control-unit)); overflow: clip; }
 .damage-tracker-track { height: 100%; display: flex; gap: var(--gap); transform: translateX(calc(-1 * var(--offset) * (50% + var(--gap) / 2))); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
 .damage-tracker-track > .damage-tracker { flex: 0 0 calc((100% - var(--gap)) / 2); }
-.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: calc(1.5 * var(--control-unit)); height: calc(1.5 * var(--control-unit)); padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--on-card); display: flex; align-items: center; justify-content: center; }
-.tracker-chevron svg { width: calc(1.125 * var(--control-unit)); height: calc(1.125 * var(--control-unit)); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: calc(2 * var(--control-unit)); height: calc(2 * var(--control-unit)); padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--on-card); display: flex; align-items: center; justify-content: center; }
+.tracker-chevron svg { width: calc(1.5 * var(--control-unit)); height: calc(1.5 * var(--control-unit)); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .tracker-chevron-prev { left: 0; }
 .tracker-chevron-next { right: 0; }
 /* The 3D slab's flat top is inset by its bevel (8px). */
@@ -187,18 +189,22 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .has-slabs.hide-player-names.hide-commander-names .damage-trackers { top: calc(.9 * var(--control-unit)); }
 .has-slabs .player-label { top: calc(.55 * var(--control-unit)); left: calc(.9 * var(--control-unit)); width: calc(100% - 1.8 * var(--control-unit)); }
 .has-slabs .player-1 .player-label, .has-slabs .player-3 .player-label { left: auto; right: calc(.9 * var(--control-unit)); }
-/* The fallback's liquid follows the same lethal proportions as the slab rendering. */
+.self-damage { align-items: center; justify-content: center; }
+.self-damage-prompt { border: 0; background: transparent; padding: calc(.5 * var(--control-unit)); color: var(--on-card); font: 600 calc(1.2 * var(--control-unit)) Blinker, Roboto, system-ui, sans-serif; text-shadow: 0 1px 0 rgb(255 255 255 / .3), 0 -1px 1px rgb(0 0 0 / .45); }
+.has-slabs .self-damage-prompt { color: transparent; text-shadow: none; }
+/* Commander and poison meters fill in proportion to their lethal totals. */
 @property --fill { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
-.damage-tracker { --fill-color: transparent; position: relative; isolation: isolate; overflow: hidden; min-height: 0; display: flex; flex-direction: column; align-items: stretch; border-radius: 6px; transition: --fill .25s ease-out; }
-.tracker-commander, .tracker-poison { background: rgb(17 19 20 / .14); box-shadow: inset 0 2px 5px rgb(0 0 0 / .45), inset 0 -1px 2px rgb(255 255 255 / .2); }
-.tracker-commander { --fill-color: rgb(125 17 26 / .7); }
-.tracker-poison { --fill-color: rgb(47 158 68 / .7); }
-.tracker-commander::before, .tracker-poison::before { content: ""; position: absolute; z-index: 0; pointer-events: none; left: -20%; width: 140%; bottom: 0; height: var(--fill); border-radius: 45% 45% 0 0 / 5px 5px 0 0; background: linear-gradient(rgb(255 255 255 / .16), transparent 12%), var(--fill-color); animation: liquid-sway 2.4s ease-in-out infinite alternate; }
-.damage-tracker > * { position: relative; z-index: 1; }
-@keyframes liquid-sway { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
-.has-slabs .damage-tracker { box-shadow: none; }
-.has-slabs .damage-tracker { background: transparent; }
-.has-slabs :is(.tracker-commander, .tracker-poison)::before { display: none; }
+.damage-tracker { min-height: 0; display: flex; flex-direction: column; align-items: stretch; }
+.tracker-commander { --fill-color: #9c202a; }
+.tracker-poison { --fill-color: #2f9e44; }
+.tracker-display { display: flex; flex-direction: column; align-items: center; gap: calc(.2 * var(--control-unit)); pointer-events: none; }
+.tracker-meter { position: relative; width: min(70%, calc(3.5 * var(--control-unit))); height: calc(.5 * var(--control-unit)); border-radius: 999px; overflow: hidden; background: rgb(17 19 20 / .25); }
+.tracker-meter::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 2px 3px rgb(0 0 0 / .55), inset 0 -1px 1px rgb(255 255 255 / .25); }
+.tracker-meter-fill { display: block; width: var(--fill); height: 100%; border-radius: inherit; background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / .3) 50%, transparent 70%) 0 0 / 200% 100%, var(--fill-color); transition: width .25s ease-out; animation: meter-shimmer 2.4s ease-in-out infinite alternate; }
+.eliminated .tracker-meter-fill { --fill-color: #858585; }
+.has-slabs .tracker-meter { background: transparent; }
+.has-slabs .tracker-meter::after, .has-slabs .tracker-meter-fill { visibility: hidden; }
+@keyframes meter-shimmer { to { background-position: 100% 0, 0 0; } }
 .has-slabs :is(.tracker-step, .tracker-chevron, .tracker-kind) > svg { visibility: hidden; }
 .tracker-step { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; display: flex; align-items: center; justify-content: center; }
 .tracker-step .life-icon { width: var(--control-unit); height: var(--control-unit); }
@@ -207,7 +213,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .tracker-kind svg { width: 100%; height: 100%; fill: none; stroke: var(--on-card); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tracker-count, .damage-life { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; color: var(--on-card); text-shadow: 0 1px 0 rgb(255 255 255 / .3), 0 -1px 1px rgb(0 0 0 / .45); font-variant-numeric: tabular-nums; }
 .tracker-count { font-size: calc(1.7 * var(--control-unit)); }
-.damage-life { font-size: calc(1.5 * var(--control-unit)); line-height: 1; text-align: center; }
+.damage-life { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); pointer-events: none; font-size: calc(2.5 * var(--control-unit)); line-height: 1; text-align: center; }
 .has-slabs :is(.tracker-count, .damage-life) { color: transparent; text-shadow: none; }
 /* Eliminated players dim like roll losers and show a skull with the reason on their bottom edge; ± still work for corrections. */
 .player-card.eliminated { box-shadow: inset 0 0 0 100rem rgb(17 19 20 / .6); }
@@ -225,6 +231,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* The running change of an open life change (see LIFE_CHANGE_WINDOW), in Roboto so it reads apart from the total. */
 /* Blinker's digit ink sits .046em below the line box's middle; lift it so the digits are visually centered. */
 .life-value { position: relative; }
+.player-body:has(.damage-open) > .life-value { transform: translateY(calc(-.8 * var(--control-unit))); }
 .life-value > .life-total { position: relative; top: -.046em; }
 .undo-toast-region { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .undo-toast { max-width: 60%; margin: 0; padding: .6rem 1.1rem; border-radius: 999px; background: rgb(17 19 20 / .92); color: var(--white); box-shadow: 0 .3rem 1.2rem rgb(0 0 0 / .5); font-size: .9rem; font-weight: 700; text-align: center; animation: undo-toast 2.5s ease-out both; }
@@ -244,10 +251,13 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 
 .app-frame { position: relative; height: var(--frame-h); }
 .game-stage { position: relative; height: 100%; }
+.side-stage { position: absolute; inset: 0; z-index: 11; display: grid; grid-template: minmax(0, 1fr) / 1.5rem minmax(0, 1fr) 1.5rem; gap: .5rem; padding: .5rem; pointer-events: none; }
+.side-stage .game-side-start { grid-column: 1; }
+.side-stage .game-side-end { grid-column: 3; }
 @media (orientation: portrait) {
   :root:has(.app-frame) { --frame-w: 100dvh; --frame-h: 100vw; }
   .app-frame { width: 100vw; height: 100dvh; }
-  .game-stage { width: 100dvh; height: 100vw; transform-origin: top left; transform: translateX(100vw) rotate(90deg); }
+  .game-stage, .side-stage { width: 100dvh; height: 100vw; transform-origin: top left; transform: translateX(100vw) rotate(90deg); }
   .app-frame .summary-content { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
 }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -577,8 +587,8 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
   .commander-3d { animation: none; }
   .commander-swap, .commander-flip { animation: none; }
   .undo-toast { animation: none; }
-  .damage-tracker, .damage-tracker-track { transition: none; }
-  .tracker-commander::before, .tracker-poison::before { animation: none; }
+  .tracker-meter-fill, .damage-tracker-track { transition: none; }
+  .tracker-meter-fill { animation: none; }
   .commander-3d { transition: none; }
   .setup-switch input, .setup-switch input::after { transition: none; }
   .demo-preview { transition: none; }

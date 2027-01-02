@@ -36,7 +36,7 @@ const DiceTray3D = lazy(() => import('./DiceTray3D'))
 const load3D = () => Promise.all([import('./CommanderCard3D'), import('./LifeSlabs3D'), import('./DiceTray3D')])
 
 /**
- * Two damage trackers fit between the chevrons; the rest are reached one at a time (no scrolling).
+ * Two damage trackers fit between the chevrons; each press moves to the next pair (no scrolling).
  */
 const TRACKER_ORDER: readonly DamageKind[] = ['combat', 'nonCombat', 'commander', 'poison']
 
@@ -50,15 +50,26 @@ function TrackerCarousel({ count, children }: { count: number; children: ReactNo
         <div className="damage-tracker-track">{children}</div>
       </div>
       {shown > 0 && (
-        <button type="button" className="tracker-chevron tracker-chevron-prev" aria-label="Previous damage types" onClick={() => setOffset(shown - 1)}>
+        <button type="button" className="tracker-chevron tracker-chevron-prev" aria-label="Previous damage types" onClick={() => setOffset(Math.max(0, shown - 2))}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
       )}
       {shown < maxOffset && (
-        <button type="button" className="tracker-chevron tracker-chevron-next" aria-label="More damage types" onClick={() => setOffset(shown + 1)}>
+        <button type="button" className="tracker-chevron tracker-chevron-next" aria-label="More damage types" onClick={() => setOffset(Math.min(maxOffset, shown + 2))}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
         </button>
       )}
+    </div>
+  )
+}
+
+function DamageTarget({ isSource, name, life, children }: { isSource: boolean; name: string; life: number; children: ReactNode }) {
+  const [selfConfirmed, setSelfConfirmed] = useState(false)
+  if (!isSource || selfConfirmed) return children
+  return (
+    <div className="damage-trackers self-damage">
+      <button type="button" className="self-damage-prompt" onClick={() => setSelfConfirmed(true)}><span>Hit yourself?</span></button>
+      <div className="damage-life" aria-label={`${name} life total`}>{life}</div>
     </div>
   )
 }
@@ -372,7 +383,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       nonCombat: damage.dealt[player.id].nonCombat,
       poison: taken.poison,
     }
-    // Commander damage and poison fill their panel from the bottom towards lethal.
+    // Commander damage and poison meters fill towards their lethal thresholds.
     const fill = (kind: DamageKind) =>
       kind === 'commander' ? shown.commander / LETHAL_COMMANDER_DAMAGE : kind === 'poison' ? shown.poison / LETHAL_POISON : 0
     return (
@@ -385,9 +396,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               <LifeButton className="tracker-step" label={`Add ${damageLabels[kind]} to ${player.name}`} direction={1} holdStep={kind === 'poison' ? 1 : undefined} onAdjust={adjust}>
                 <svg className="life-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
               </LifeButton>
-              <span className="tracker-value">
-                <span className="tracker-kind"><DamageIcon kind={kind} /></span>
-                <span className="tracker-count" aria-label={`${player.name} ${damageLabels[kind]}`}>{shown[kind]}</span>
+              <span className="tracker-display">
+                <span className="tracker-value">
+                  <span className="tracker-kind"><DamageIcon kind={kind} /></span>
+                  <span className="tracker-count" aria-label={`${player.name} ${damageLabels[kind]}`}>{shown[kind]}</span>
+                </span>
+                {(kind === 'commander' || kind === 'poison') && <span className="tracker-meter" aria-hidden="true"><span className="tracker-meter-fill" /></span>}
               </span>
               <LifeButton className="tracker-step" label={`Remove ${damageLabels[kind]} from ${player.name}`} direction={-1} holdStep={kind === 'poison' ? 1 : undefined} onAdjust={adjust}>
                 <svg className="life-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
@@ -442,7 +456,9 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               </div>
             </div>
           ) : damage && !damage.out[player.id] ? (
-            renderTrackers(player)
+            <DamageTarget key={damage.source} isSource={damage.source === player.id} name={player.name} life={player.life}>
+              {renderTrackers(player)}
+            </DamageTarget>
           ) : inGame && out ? (
             <span className="player-out">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-7 7c0 2.4 1.2 4.1 3 5.2V18h8v-2.8c1.8-1.1 3-2.8 3-5.2a7 7 0 0 0-7-7Z" /><path d="M10 18v3M14 18v3" /><circle cx="9.5" cy="10.5" r="1.5" /><circle cx="14.5" cy="10.5" r="1.5" /></svg>
@@ -478,9 +494,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     )
   }
 
-  const turnSummary = damageSource
-    ? `Damage from ${damageSource.name}`
-    : inGame && activePlayer
+  const turnSummary = inGame && activePlayer
     ? `${activePlayer.name}'s turn`
     : rollDone && activePlayer
       ? `${activePlayer.name} goes first`
@@ -492,16 +506,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     <div className="game-root" style={paletteStyle(game.palette, game.players.map((player) => player.color))}>
       <div className="game-stage">
       <main className="game-screen" inert={inSetup}>
-        <header className="game-side game-side-start">
-          {inGame && !demoFrame ? (
-            <button className="wordmark settings-open" type="button" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
-              SLEEVE UP <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
-            </button>
-          ) : (
-            <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
-          )}
-          {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
-        </header>
         <section className={`board${slabs ? ' has-slabs' : ''}${game.phase === 'roll' ? ' tiles-away' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}${zoom || demoFrame?.zoomSeat !== undefined ? ' zooming' : ''}${preferences.playerNames ? '' : ' hide-player-names'}${preferences.commanderNames ? '' : ' hide-commander-names'}`} aria-label="Life totals">
           <Suspense fallback={null}>
             <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={setSlabs} />
@@ -703,10 +707,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
             />
           )}
         </section>
-        <footer className="game-side game-side-end">
-          <span className="turn-summary" aria-live="polite">{turnSummary}</span>
-          <p className="round-counter" aria-hidden={!inGame}>{inGame ? `Round ${game.round}` : '\u00a0'}</p>
-        </footer>
         {inGame && (
           <div className="undo-toast-region" role="status">
             {toast && <p className="undo-toast" key={toast.id}>{toast.text}</p>}
@@ -714,6 +714,23 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
         )}
       </main>
 
+      </div>
+      <div className="side-stage">
+        <header className="game-side game-side-start">
+          {inGame && !demoFrame ? (
+            <button className="wordmark settings-open" type="button" aria-label="Settings" inert={!!zoom || settingsOpen || changingSeat !== null} onClick={() => setSettingsOpen(true)}>
+              SLEEVE UP <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
+            </button>
+          ) : (
+            <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
+          )}
+          {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
+        </header>
+        <footer className="game-side game-side-end">
+          <span className="turn-summary" aria-live="polite">{turnSummary}</span>
+          {damageSource && <span className="damage-summary">Damage from {damageSource.name}</span>}
+          <p className="round-counter" aria-hidden={!inGame}>{inGame ? `Round ${game.round}` : '\u00a0'}</p>
+        </footer>
       </div>
 
       {inGame && !demoFrame && settingsOpen && (
