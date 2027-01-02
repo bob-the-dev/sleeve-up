@@ -36,18 +36,16 @@ const DiceTray3D = lazy(() => import('./DiceTray3D'))
 const load3D = () => Promise.all([import('./CommanderCard3D'), import('./LifeSlabs3D'), import('./DiceTray3D')])
 
 /**
- * Each damage tracker is 40% of the row, so two fit fully; the rest are reached with the chevrons only (no scrolling).
- * Past the first position the two fully visible trackers are centered, with the neighbors peeking in at the sides.
+ * Two damage trackers fit between the chevrons; the rest are reached one at a time (no scrolling).
  */
-const TRACKER_WIDTH = 0.4
 const TRACKER_ORDER: readonly DamageKind[] = ['combat', 'nonCombat', 'commander', 'poison']
 
 function TrackerCarousel({ count, children }: { count: number; children: ReactNode }) {
   const [offset, setOffset] = useState(0)
-  const maxOffset = count * TRACKER_WIDTH > 1 ? count - 2 : 0
+  const maxOffset = Math.max(0, count - 2)
   const shown = Math.min(offset, maxOffset)
   return (
-    <div className="damage-tracker-list" style={{ '--offset': shown, '--centered': shown > 0 ? 1 : 0 } as CSSProperties}>
+    <div className="damage-tracker-list" style={{ '--offset': shown } as CSSProperties}>
       <div className="damage-tracker-viewport">
         <div className="damage-tracker-track">{children}</div>
       </div>
@@ -410,7 +408,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
     let className = `player-card player-${player.id + 1}`
     if (isActive) className += ' active'
     if (out) className += ' eliminated'
-    if (damage?.source === player.id) className += ' damage-source'
     if (rollDone) className += isWinner ? ' roll-winner' : ' roll-loser'
     const adjust = (amount: number) => {
       const at = new Date()

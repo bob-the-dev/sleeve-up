@@ -170,46 +170,46 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .damage-close.seat-2 { background: var(--seat-2); color: var(--seat-ink-2); }
 .damage-close.seat-3 { background: var(--seat-3); color: var(--seat-ink-3); }
 .damage-close.seat-4 { background: var(--seat-4); color: var(--seat-ink-4); }
-.player-card.damage-source { border-color: var(--white); }
-/* On a 3D slab the outline is drawn inside its flat top instead of around the (larger) layout box. */
-.has-slabs > .player-card.damage-source { border-color: transparent; }
-.has-slabs > .player-card.damage-source::after { content: ""; position: absolute; inset: calc(.75 * var(--control-unit) - 2px); border: 2px solid var(--white); border-radius: calc(.375 * var(--control-unit)); pointer-events: none; }
 /* Trackers fill the area below the name; a thin life strip runs underneath. */
 .damage-trackers { position: absolute; inset: calc(1.35 * var(--control-unit)) calc(.15 * var(--control-unit)) calc(.15 * var(--control-unit)); display: flex; flex-direction: column; gap: calc(.25 * var(--control-unit)); }
-/* A carousel: each tracker takes 40% of the area's width, and the track only moves with the chevrons (it never scrolls).
-   Past the first position it shifts by whole trackers, less half the spare 20%, so the two fully visible ones sit centered. */
+/* Reserve space for both chevrons, even at the ends, so they never overlap a tracker. */
 .damage-tracker-list { --gap: calc(.25 * var(--control-unit)); position: relative; flex: 1; min-height: 0; }
-.damage-tracker-viewport { height: 100%; overflow: clip; }
-.damage-tracker-track { height: 100%; display: flex; gap: var(--gap); transform: translateX(calc(-1 * (var(--offset) * (40% + var(--gap)) - var(--centered) * (10% - var(--gap) / 2)))); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
-.damage-tracker-track > .damage-tracker { flex: 0 0 40%; }
-.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: calc(1.75 * var(--control-unit)); height: calc(1.75 * var(--control-unit)); padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--on-card); display: flex; align-items: center; justify-content: center; }
+.damage-tracker-viewport { height: 100%; margin-inline: calc(2.1 * var(--control-unit)); overflow: clip; }
+.damage-tracker-track { height: 100%; display: flex; gap: var(--gap); transform: translateX(calc(-1 * var(--offset) * (50% + var(--gap) / 2))); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
+.damage-tracker-track > .damage-tracker { flex: 0 0 calc((100% - var(--gap)) / 2); }
+.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: calc(1.5 * var(--control-unit)); height: calc(1.5 * var(--control-unit)); padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--on-card); display: flex; align-items: center; justify-content: center; }
 .tracker-chevron svg { width: calc(1.125 * var(--control-unit)); height: calc(1.125 * var(--control-unit)); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .tracker-chevron-prev { left: 0; }
 .tracker-chevron-next { right: 0; }
-/* On a slab the list sits .9rem in from the area; the chevrons move out to just inside the tile's visible edge. */
-.has-slabs .tracker-chevron-prev { left: calc(-.4 * var(--control-unit)); }
-.has-slabs .tracker-chevron-next { right: calc(-.4 * var(--control-unit)); }
-/* The 3D slab's flat top is inset by its bevel (8px), so the trackers move in to stay on it, inside the damage-source outline. */
+/* The 3D slab's flat top is inset by its bevel (8px). */
 .has-slabs .damage-trackers { inset: calc(1.6 * var(--control-unit)) calc(.9 * var(--control-unit)) calc(.9 * var(--control-unit)); }
+.hide-player-names.hide-commander-names .damage-trackers { top: calc(.4 * var(--control-unit)); }
+.has-slabs.hide-player-names.hide-commander-names .damage-trackers { top: calc(.9 * var(--control-unit)); }
 .has-slabs .player-label { top: calc(.55 * var(--control-unit)); left: calc(.9 * var(--control-unit)); width: calc(100% - 1.8 * var(--control-unit)); }
 .has-slabs .player-1 .player-label, .has-slabs .player-3 .player-label { left: auto; right: calc(.9 * var(--control-unit)); }
-/* Commander damage (Black) and poison (green) fill their panel from the bottom, with a sharp edge, in proportion to lethal (21 and 10). */
-@property --fill { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
-.damage-tracker { --fill-color: transparent; min-height: 0; display: flex; flex-direction: column; align-items: stretch; border-radius: 6px; transition: --fill .25s ease-out; }
-.tracker-commander, .tracker-poison { background: linear-gradient(to top, var(--fill-color) var(--fill), rgb(17 19 20 / .14) var(--fill)); box-shadow: inset 0 2px 5px rgb(0 0 0 / .45), inset 0 -1px 2px rgb(255 255 255 / .2); }
-.tracker-commander { --fill-color: rgb(17 19 20 / .7); }
+/* The fallback's liquid follows the same lethal proportions as the slab rendering. */
+@property --fill { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+.damage-tracker { --fill-color: transparent; position: relative; isolation: isolate; overflow: hidden; min-height: 0; display: flex; flex-direction: column; align-items: stretch; border-radius: 6px; transition: --fill .25s ease-out; }
+.tracker-commander, .tracker-poison { background: rgb(17 19 20 / .14); box-shadow: inset 0 2px 5px rgb(0 0 0 / .45), inset 0 -1px 2px rgb(255 255 255 / .2); }
+.tracker-commander { --fill-color: rgb(125 17 26 / .7); }
 .tracker-poison { --fill-color: rgb(47 158 68 / .7); }
+.tracker-commander::before, .tracker-poison::before { content: ""; position: absolute; z-index: 0; pointer-events: none; left: -20%; width: 140%; bottom: 0; height: var(--fill); border-radius: 45% 45% 0 0 / 5px 5px 0 0; background: linear-gradient(rgb(255 255 255 / .16), transparent 12%), var(--fill-color); animation: liquid-sway 2.4s ease-in-out infinite alternate; }
+.damage-tracker > * { position: relative; z-index: 1; }
+@keyframes liquid-sway { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
 .tracker-combat, .tracker-nonCombat { background: rgb(255 255 255 / .08); box-shadow: 0 2px 4px rgb(0 0 0 / .35), inset 0 1px 2px rgb(255 255 255 / .35), inset 0 -2px 2px rgb(0 0 0 / .2); }
 .has-slabs .damage-tracker { box-shadow: none; }
 .has-slabs .damage-tracker { background: transparent; }
+.has-slabs :is(.tracker-commander, .tracker-poison)::before { display: none; }
 .has-slabs :is(.tracker-step, .tracker-chevron, .tracker-kind) > svg { visibility: hidden; }
 .tracker-step { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; display: flex; align-items: center; justify-content: center; }
 .tracker-step .life-icon { width: var(--control-unit); height: var(--control-unit); }
-.tracker-value { display: flex; flex-direction: column; align-items: center; gap: calc(.1 * var(--control-unit)); color: var(--white); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 calc(.25 * var(--control-unit)); }
-.tracker-kind { display: flex; width: calc(.9 * var(--control-unit)); height: calc(.9 * var(--control-unit)); }
+.tracker-value { display: flex; justify-content: center; align-items: center; gap: calc(.2 * var(--control-unit)); color: var(--on-card); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 calc(.1 * var(--control-unit)); }
+.tracker-kind { display: flex; flex: 0 0 auto; width: calc(1.45 * var(--control-unit)); height: calc(1.45 * var(--control-unit)); }
 .tracker-kind svg { width: 100%; height: 100%; fill: none; stroke: var(--on-card); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.tracker-count { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: calc(1.15 * var(--control-unit)); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-variant-numeric: tabular-nums; }
-.damage-life { padding: calc(.1 * var(--control-unit)) 0; border-radius: 4px; background: rgb(17 19 20 / .3); color: var(--white); font-size: calc(.62 * var(--control-unit)); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.tracker-count, .damage-life { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; color: var(--on-card); text-shadow: 0 1px 0 rgb(255 255 255 / .3), 0 -1px 1px rgb(0 0 0 / .45); font-variant-numeric: tabular-nums; }
+.tracker-count { font-size: calc(1.7 * var(--control-unit)); }
+.damage-life { font-size: calc(1.5 * var(--control-unit)); line-height: 1; text-align: center; }
+.has-slabs :is(.tracker-count, .damage-life) { color: transparent; text-shadow: none; }
 /* Eliminated players dim like roll losers and show a skull with the reason on their bottom edge; ± still work for corrections. */
 .player-card.eliminated { box-shadow: inset 0 0 0 100rem rgb(17 19 20 / .6); }
 .eliminated .player-label { opacity: .5; }
@@ -579,6 +579,7 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
   .commander-swap, .commander-flip { animation: none; }
   .undo-toast { animation: none; }
   .damage-tracker, .damage-tracker-track { transition: none; }
+  .tracker-commander::before, .tracker-poison::before { animation: none; }
   .commander-3d { transition: none; }
   .setup-switch input, .setup-switch input::after { transition: none; }
   .demo-preview { transition: none; }

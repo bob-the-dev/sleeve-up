@@ -596,6 +596,14 @@ it('opens the damage menu from a sword and logs it in the play by play', async (
   const second = screen.getByRole('article', { name: 'Player 2' })
   expect([...second.querySelectorAll('.damage-tracker')].map((tracker) => tracker.classList[1]))
     .toEqual(['tracker-combat', 'tracker-nonCombat', 'tracker-commander', 'tracker-poison'])
+  const carousel = second.querySelector<HTMLElement>('.damage-tracker-list')!
+  await user.click(within(second).getByRole('button', { name: 'More damage types' }))
+  await user.click(within(second).getByRole('button', { name: 'More damage types' }))
+  expect(carousel.style.getPropertyValue('--offset')).toBe('2')
+  expect(within(second).getByLabelText('Player 2 life total')).toHaveTextContent('40')
+  await user.click(within(second).getByRole('button', { name: 'Previous damage types' }))
+  await user.click(within(second).getByRole('button', { name: 'Previous damage types' }))
+  expect(carousel.style.getPropertyValue('--offset')).toBe('0')
   expect(screen.queryByRole('button', { name: /pass turn/i })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /deal damage/i })).not.toBeInTheDocument()
   for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Add combat damage to Player 2' }))
@@ -620,6 +628,7 @@ it('opens the damage menu from a sword and logs it in the play by play', async (
   const first = screen.getByRole('article', { name: 'Player 1' })
   expect([...first.querySelectorAll('.damage-tracker')].map((tracker) => tracker.classList[1]))
     .toEqual(['tracker-nonCombat', 'tracker-poison'])
+  expect(within(first).queryByRole('button', { name: /damage types/i })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Close damage from Player 2' }))
 
   // An eliminated player only shows why they are out, and gets no trackers.

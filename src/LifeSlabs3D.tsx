@@ -215,7 +215,7 @@ type Slab = {
   twist: Spring
   etch: Etch
   icons: Etch
-  panels: Etch
+  panels: PanelEtch
 }
 
 /**
@@ -223,6 +223,7 @@ type Slab = {
  * so the groove has gently sloped walls. Drawn where the area's (transparent) DOM total sits, so it lines up exactly and follows the layout.
  */
 type Etch = { canvas: HTMLCanvasElement; texture: CanvasTexture; on: { value: number }; depth: { value: number }; shadow: { value: Vector2 }; key: string }
+type PanelEtch = Etch & { relief: HTMLCanvasElement; reliefKey: string }
 
 function createEtch(): Etch {
   const canvas = document.createElement('canvas')
@@ -234,31 +235,32 @@ function createEtch(): Etch {
   return { canvas, texture, on: { value: 0 }, depth: { value: 0 }, shadow: { value: new Vector2() }, key: '' }
 }
 
-/** Redraws the etched total when it (or where it sits on the card) changes. */
+/** Redraws the etched life total and damage values as their contents or layout change. */
 function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
-  const total = card.querySelector<HTMLElement>('.life-value > .life-total, .player-body > .life-total')
   const w = card.offsetWidth
   const h = card.offsetHeight
-  if (!total || !w || !h) {
+  const totals = w && h ? [...card.querySelectorAll<HTMLElement>('.life-value > .life-total, .player-body > .life-total, .damage-life, .tracker-count')] : []
+  if (!totals.length) {
     if (etch.key === '') return false
     etch.key = ''
     etch.on.value = 0
     return true
   }
-  // Offsets ignore the seats' 180° turn, so this is where the total sits from its player's point of view.
-  let x = card.clientLeft
-  let y = card.clientTop
-  for (let element: HTMLElement | null = total; element && element !== card; element = element.offsetParent as HTMLElement | null) {
-    x += element.offsetLeft
-    y += element.offsetTop
-  }
-  const style = getComputedStyle(total)
-  const font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-  const text = total.textContent ?? ''
-  const key = [text, font, x, y, total.offsetWidth, total.offsetHeight, w, h].join('|')
+  const shapes = totals.map((total) => {
+    const style = getComputedStyle(total)
+    const viewport = total.closest<HTMLElement>('.damage-tracker-viewport')
+    return {
+      ...boxOnCard(total, card),
+      clip: viewport ? boxOnCard(viewport, card) : null,
+      font: `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
+      size: parseFloat(style.fontSize),
+      text: total.textContent ?? '',
+    }
+  })
+  const key = JSON.stringify([w, h, shapes])
   if (key === etch.key) return false
   etch.key = key
-  const size = parseFloat(style.fontSize)
+  const size = Math.max(...shapes.map((shape) => shape.size))
   etch.depth.value = ETCH_DEPTH * size
   // Toward the key light in the slab's UVs (u right, v up from its player's view; the top seats are turned round).
   const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar((turned ? -ETCH_SHADOW : ETCH_SHADOW) * size)
@@ -273,17 +275,27 @@ function updateEtch(etch: Etch, card: HTMLElement, turned: boolean) {
   context.fillStyle = '#000'
   context.fillRect(0, 0, layer.width, layer.height)
   context.setTransform(scale, 0, 0, scale, 0, 0)
-  context.font = font
   context.textAlign = 'center'
   context.textBaseline = 'alphabetic'
-  // Like CSS with line-height 1: the font's ascent and descent are centered in the line box.
-  const metrics = context.measureText(text)
-  const ascent = metrics.fontBoundingBoxAscent
-  const baseline = y + (total.offsetHeight - (ascent + metrics.fontBoundingBoxDescent)) / 2 + ascent
-  const center = x + total.offsetWidth / 2
   context.globalCompositeOperation = 'lighter'
-  fillBlurred(context, size * ETCH_SLOPE * scale, '#00ff00', (shapes) => shapes.fillText(text, center, baseline))
-  fillBlurred(context, size * ETCH_FEATHER * scale, '#ff0000', (shapes) => shapes.fillText(text, center, baseline))
+  const draw = (target: CanvasRenderingContext2D) => {
+    for (const shape of shapes) {
+      target.save()
+      if (shape.clip) {
+        target.beginPath()
+        target.rect(shape.clip.x, shape.clip.y, shape.clip.w, shape.clip.h)
+        target.clip()
+      }
+      target.font = shape.font
+      const metrics = target.measureText(shape.text)
+      const ascent = metrics.fontBoundingBoxAscent
+      const baseline = shape.y + (shape.h - (ascent + metrics.fontBoundingBoxDescent)) / 2 + ascent
+      target.fillText(shape.text, shape.x + shape.w / 2, baseline)
+      target.restore()
+    }
+  }
+  fillBlurred(context, size * ETCH_SLOPE * scale, '#00ff00', draw)
+  fillBlurred(context, size * ETCH_FEATHER * scale, '#ff0000', draw)
   etch.canvas.getContext('2d')!.drawImage(layer, 0, 0, ETCH_W, ETCH_H)
   etch.texture.needsUpdate = true
   etch.on.value = 1
@@ -392,7 +404,7 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
 }
 
 /** Recessed commander/poison wells and raised combat pads follow the clipped carousel. */
-function updatePanels(panels: Etch, card: HTMLElement, turned: boolean) {
+function updatePanels(panels: PanelEtch, card: HTMLElement, turned: boolean, now: number, still: boolean) {
   const w = card.offsetWidth
   const h = card.offsetHeight
   const viewport = card.querySelector<HTMLElement>('.damage-tracker-viewport')
@@ -404,7 +416,10 @@ function updatePanels(panels: Etch, card: HTMLElement, turned: boolean) {
     fill: parseFloat(getComputedStyle(tracker).getPropertyValue('--fill')) / 100,
     radius: parseFloat(getComputedStyle(tracker).borderRadius) || 0,
   })) : []
-  const key = JSON.stringify([w, h, clip, shapes])
+  const moving = !still && clip && shapes.some((shape) =>
+    shape.recessed && shape.fill > 0 && shape.fill < 1 && shape.x < clip.x + clip.w && shape.x + shape.w > clip.x)
+  const phase = moving ? Math.floor(now / 100) : 0
+  const key = JSON.stringify([w, h, clip, shapes, phase])
   if (key === panels.key) return false
   panels.key = key
   panels.on.value = shapes.length ? 1 : 0
@@ -416,38 +431,58 @@ function updatePanels(panels: Etch, card: HTMLElement, turned: boolean) {
   context.fillRect(0, 0, ETCH_W, ETCH_H)
   if (clip && w && h) {
     const scale = ETCH_W / w
-    const layer = document.createElement('canvas')
-    layer.width = ETCH_W
-    layer.height = Math.max(1, Math.round(h * scale))
-    const drawing = layer.getContext('2d')!
-    drawing.fillStyle = '#000'
-    drawing.fillRect(0, 0, layer.width, layer.height)
-    drawing.setTransform(scale, 0, 0, scale, 0, 0)
-    drawing.beginPath()
-    drawing.rect(clip.x, clip.y, clip.w, clip.h)
-    drawing.clip()
-    drawing.globalCompositeOperation = 'lighter'
-    for (const recessed of [true, false]) {
-      fillBlurred(drawing, Math.min(w, h) * 0.012 * scale, recessed ? '#ff0000' : '#0000ff', (target) => {
-        for (const shape of shapes) {
-          if (shape.recessed !== recessed) continue
-          target.beginPath()
-          target.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
-          target.fill()
-        }
-      })
+    const reliefKey = JSON.stringify([w, h, clip, shapes.map(({ x, y, w, h, recessed, radius }) => [x, y, w, h, recessed, radius])])
+    if (reliefKey !== panels.reliefKey) {
+      panels.reliefKey = reliefKey
+      panels.relief.width = ETCH_W
+      panels.relief.height = Math.max(1, Math.round(h * scale))
+      const relief = panels.relief.getContext('2d')!
+      relief.fillStyle = '#000'
+      relief.fillRect(0, 0, panels.relief.width, panels.relief.height)
+      relief.setTransform(scale, 0, 0, scale, 0, 0)
+      relief.beginPath()
+      relief.rect(clip.x, clip.y, clip.w, clip.h)
+      relief.clip()
+      relief.globalCompositeOperation = 'lighter'
+      for (const recessed of [true, false]) {
+        fillBlurred(relief, Math.min(w, h) * 0.012 * scale, recessed ? '#ff0000' : '#0000ff', (target) => {
+          for (const shape of shapes) {
+            if (shape.recessed !== recessed) continue
+            target.beginPath()
+            target.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
+            target.fill()
+          }
+        })
+      }
     }
+    context.drawImage(panels.relief, 0, 0, ETCH_W, ETCH_H)
+    context.save()
+    context.setTransform(ETCH_W / w, 0, 0, ETCH_H / h, 0, 0)
+    context.beginPath()
+    context.rect(clip.x, clip.y, clip.w, clip.h)
+    context.clip()
+    context.globalCompositeOperation = 'lighter'
     for (const shape of shapes) {
       if (!shape.recessed || shape.fill <= 0) continue
-      drawing.save()
-      drawing.beginPath()
-      drawing.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
-      drawing.clip()
-      drawing.fillStyle = shape.poison ? '#00ff00' : '#008000'
-      drawing.fillRect(shape.x, shape.y + shape.h * (1 - shape.fill), shape.w, shape.h * shape.fill)
-      drawing.restore()
+      context.save()
+      context.beginPath()
+      context.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
+      context.clip()
+      context.fillStyle = shape.poison ? '#00ffff' : '#00ff00'
+      const surface = shape.y + shape.h * (1 - shape.fill)
+      const amplitude = Math.min(3, shape.h * 0.025, shape.h * shape.fill, shape.h * (1 - shape.fill))
+      context.beginPath()
+      context.moveTo(shape.x, shape.y + shape.h)
+      for (let i = 0; i <= 24; i++) {
+        const x = shape.x + shape.w * i / 24
+        context.lineTo(x, surface + amplitude * Math.sin(i / 24 * Math.PI * 2 + phase * 0.18))
+      }
+      context.lineTo(shape.x + shape.w, shape.y + shape.h)
+      context.closePath()
+      context.fill()
+      context.restore()
     }
-    context.drawImage(layer, 0, 0, ETCH_W, ETCH_H)
+    context.restore()
   }
   panels.texture.needsUpdate = true
   return true
@@ -497,7 +532,7 @@ vec2 etchAt(vec2 uv) {
 float etchHeight(vec2 uv) {
   vec4 panel = texture2D(panelMap, uv);
   return -etchDepth * etchOn * texture2D(etchMap, uv).g - iconDepth * iconOn * texture2D(iconMap, uv).g
-    + panelDepth * panelOn * (panel.b - panel.r);
+    + panelDepth * panelOn * (max(panel.b - panel.g, 0.0) - panel.r);
 }`,
       )
       .replace(
@@ -514,10 +549,11 @@ float etchShaded = etchGroove * (1.0 - etchWall);
 float etchCavity = etchGroove * (1.0 - etchTexel.y);
 vec4 panel = panelOn * texture2D(panelMap, vMapUv) * etchTop;
 vec4 panelLight = panelOn * texture2D(panelMap, vMapUv + panelShadow) * etchTop;
-float panelEdge = max(0.0, panelLight.b - panel.b) + max(0.0, panel.r - panelLight.r);
-float poisonFill = clamp((panel.g - 0.5) * 2.0, 0.0, 1.0);
-float commanderFill = clamp(panel.g * 2.0 - poisonFill, 0.0, 1.0);
-diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.5, 0.6 * commanderFill);
+// Liquid uses green; poison also uses blue, which must be subtracted from the raised-pad channel.
+float panelEdge = max(0.0, max(panelLight.b - panelLight.g, 0.0) - max(panel.b - panel.g, 0.0)) + max(0.0, panel.r - panelLight.r);
+float poisonFill = min(panel.g, panel.b);
+float commanderFill = max(panel.g - panel.b, 0.0);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.004, 0.008), 0.8 * commanderFill);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.48, 0.18), 0.55 * poisonFill);
 diffuseColor.rgb *= (1.0 - 0.16 * panel.r + 0.08 * panel.b - 0.28 * panelEdge)
   * (1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity);`,
@@ -671,7 +707,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       scene.add(mesh)
       const etch = createEtch()
       const icons = createEtch()
-      const panels = createEtch()
+      const panels: PanelEtch = { ...createEtch(), relief: document.createElement('canvas'), reliefKey: '' }
       etchShader(material, etch, icons, panels)
       const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch, icons, panels }
       slabs[seat] = slab
@@ -780,7 +816,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
         }
         if (updateEtch(slab.etch, card, seat < 2)) dirty = true
         if (updateIcons(slab.icons, card, seat < 2)) dirty = true
-        if (updatePanels(slab.panels, card, seat < 2)) dirty = true
+        if (updatePanels(slab.panels, card, seat < 2, now, still)) dirty = true
         const button = card.querySelector<HTMLElement>('.life-zone, .damage-open, .tracker-step, .tracker-chevron')
         const buttonStyle = button && getComputedStyle(button)
         const iconsOn = buttonStyle && buttonStyle.visibility !== 'hidden' ? Number(buttonStyle.opacity) : 0
