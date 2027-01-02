@@ -492,7 +492,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           )}
           {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
         </header>
-        <section className={`board${slabs ? ' has-slabs' : ''}${game.phase === 'roll' ? ' tiles-away' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}${preferences.playerNames ? '' : ' hide-player-names'}${preferences.commanderNames ? '' : ' hide-commander-names'}`} aria-label="Life totals">
+        <section className={`board${slabs ? ' has-slabs' : ''}${game.phase === 'roll' ? ' tiles-away' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}${zoom || demoFrame?.zoomSeat !== undefined ? ' zooming' : ''}${preferences.playerNames ? '' : ' hide-player-names'}${preferences.commanderNames ? '' : ' hide-commander-names'}`} aria-label="Life totals">
           <Suspense fallback={null}>
             <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={setSlabs} />
           </Suspense>

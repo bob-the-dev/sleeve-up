@@ -63,8 +63,19 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .game-meta { overflow-wrap: anywhere; }
 .turn-summary { color: var(--yellow); white-space: nowrap; }
 .board { flex: 1; min-height: 0; position: relative; isolation: isolate; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: var(--board-gap); container-type: size; --board-gap: .75rem; }
-/* The wide gap is the gutter the 3D slab walls run down into. Cards are at most 2:1 (twice the cell height, (100cqh - gap) / 2); the active card shrinks to a square. Cards are pinned toward the board center so only the width animates. */
-.player-card { width: min(100%, calc(100cqh - var(--board-gap))); min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; border: 2px solid transparent; padding: .25rem; transition: width .45s cubic-bezier(.2, .8, .2, 1); }
+/* The areas (slabs) are at most 55mm in any direction, a little narrower than a card, and at most 2:1. They keep to the
+   board's center. Unregistered properties, so the container units resolve against the board where they are used. */
+.board {
+  --slab-max: calc(55 * var(--mm));
+  --tile-h: min(calc((100cqh - var(--board-gap)) / 2), var(--slab-max));
+  --tile-w: min(calc((100cqw - var(--board-gap)) / 2), calc(var(--tile-h) * 2), var(--slab-max));
+  /* The active square, narrower if needed so Pass, Undo and the menu still fit beside it. */
+  --active-w: min(var(--tile-h), calc(var(--tile-w) - 4rem));
+}
+.board > :is(.player-card, .table-seat, .roll-callout, .pass-zone):is(.player-1, .player-2, .seat-1, .seat-2) { align-self: end; }
+.board > :is(.player-card, .table-seat, .roll-callout, .pass-zone):is(.player-3, .player-4, .seat-3, .seat-4) { align-self: start; }
+/* The wide gap is the gutter the 3D slab walls run down into. The active card shrinks to a square. Cards are pinned toward the board center so only the width animates. */
+.player-card { width: var(--tile-w); height: var(--tile-h); min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; border: 2px solid transparent; padding: .25rem; transition: width .45s cubic-bezier(.2, .8, .2, 1); }
 /* A fine grain gives the flat seat colors a printed, slightly gritty feel. */
 .player-card { position: relative; isolation: isolate; }
 /* The 3D slabs are drawn behind the board's contents; the flat areas and their CSS grain step aside once they are. */
@@ -79,7 +90,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .has-slabs > .player-card.roll-loser, .has-slabs > .player-card.eliminated { box-shadow: none; border-color: transparent; }
 /* Strongest at the bottom center (from the player's point of view), fading out toward the top. */
 .player-card::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--grain) 0 0 / 10rem; mix-blend-mode: overlay; -webkit-mask-image: radial-gradient(ellipse 80% 75% at 50% 100%, #000 0%, rgb(0 0 0 / .5) 45%, transparent 100%); mask-image: radial-gradient(ellipse 80% 75% at 50% 100%, #000 0%, rgb(0 0 0 / .5) 45%, transparent 100%); }
-.player-card.active { width: min(100%, calc((100cqh - var(--board-gap)) / 2)); }
+.player-card.active { width: var(--active-w); }
 .game-root { display: contents; }
 .player-1 { grid-area: 1 / 1; justify-self: end; background-color: var(--seat-1); --on-card: var(--seat-ink-1); }
 .player-2 { grid-area: 1 / 2; justify-self: start; background-color: var(--seat-2); --on-card: var(--seat-ink-2); }
@@ -106,17 +117,18 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* Same size on every card (based on the board, not the card): Blinker's digits are .637em tall, so .628 of a tile's
    height makes them 40% of it (30% on the active tile, .471); three digits (1.5em wide) still fit the active square. */
 /* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
-.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc((100cqh - var(--board-gap)) / 2 * .628), calc((100cqw - var(--board-gap)) / 2 * .5)); line-height: 1; white-space: nowrap; }
-.player-card.active .life-total { font-size: min(calc((100cqh - var(--board-gap)) / 2 * .471), calc((100cqw - var(--board-gap)) / 2 * .5)); }
-.roll-value .life-total { font-size: calc((100cqh - var(--board-gap)) / 2 * .25); }
-.pass-zone { width: max(0px, calc(100% - (100cqh - var(--board-gap)) / 2 - .5rem)); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .5rem; animation: pass-in .45s ease-out both; }
+.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc(var(--tile-h) * .628), calc(var(--tile-w) * .42)); line-height: 1; white-space: nowrap; }
+.player-card.active .life-total { font-size: min(calc(var(--tile-h) * .471), calc(var(--active-w) * .42)); }
+.roll-value .life-total { font-size: calc(var(--tile-h) * .25); }
+.pass-zone { width: calc(var(--tile-w) - var(--active-w) - .5rem); height: var(--tile-h); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .5rem; animation: pass-in .45s ease-out both; }
 /* The controls sit against the active square (seats 1 and 2 are rotated, so their local start/end are mirrored). */
 .pass-zone.seat-1, .pass-zone.seat-3 { align-items: flex-start; }
 .pass-zone.seat-2, .pass-zone.seat-4 { align-items: flex-end; }
-.pass-zone.seat-1 { grid-area: 1 / 1; justify-self: start; transform: rotate(180deg); }
-.pass-zone.seat-2 { grid-area: 1 / 2; justify-self: end; transform: rotate(180deg); }
-.pass-zone.seat-3 { grid-area: 2 / 2; justify-self: end; }
-.pass-zone.seat-4 { grid-area: 2 / 1; justify-self: start; }
+/* Beside the active square, on the outer side of its area. */
+.pass-zone.seat-1 { grid-area: 1 / 1; justify-self: end; margin-right: calc(var(--active-w) + .5rem); transform: rotate(180deg); }
+.pass-zone.seat-2 { grid-area: 1 / 2; justify-self: start; margin-left: calc(var(--active-w) + .5rem); transform: rotate(180deg); }
+.pass-zone.seat-3 { grid-area: 2 / 2; justify-self: start; margin-left: calc(var(--active-w) + .5rem); }
+.pass-zone.seat-4 { grid-area: 2 / 1; justify-self: end; margin-right: calc(var(--active-w) + .5rem); }
 @keyframes pass-in { from { opacity: 0; } }
 /* The controls beside the active square lie over its commander card on the table, so they get a dark backing. */
 .pass-zone { --control-bg: var(--black); pointer-events: none; }
@@ -320,7 +332,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   --slot-w: calc(var(--card-w) * 1.06);
   --slot-h: calc(var(--card-h) * 1.04);
   --card-inset: 5vmin;
-  position: relative; z-index: -2; width: min(100%, calc(100cqh - var(--board-gap))); height: 100%; pointer-events: none;
+  position: relative; z-index: -2; width: var(--tile-w); height: var(--tile-h); pointer-events: none;
 }
 .table-seat.seat-1 { grid-area: 1 / 1; justify-self: end; transform: rotate(180deg); }
 .table-seat.seat-2 { grid-area: 1 / 2; justify-self: start; transform: rotate(180deg); }
@@ -334,7 +346,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 }
 .table-seat.center-left .table-card-open { right: auto; left: var(--card-side); }
 .table-card-open:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
-.roll-reveal, .roll-callout { --die-w: min(151px, (100cqh - var(--board-gap)) / 2 * .84); --die-space: calc(var(--die-w) + 1.5rem); }
+.roll-reveal, .roll-callout { --die-w: min(151px, var(--tile-h) * .84); --die-space: calc(var(--die-w) + 1.5rem); }
 .roll-value { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: left .55s cubic-bezier(.2, .8, .2, 1), transform .55s cubic-bezier(.2, .8, .2, 1); }
 .commander-3d { --card-side: calc(var(--card-inset) - (var(--slot-w) - var(--card-w)) / 2 + var(--nudge-x, 0px)); position: absolute; top: calc(var(--card-inset) - (var(--slot-h) - var(--card-h)) / 2 + var(--nudge-y, 0px)); right: var(--card-side); animation: card-slide-in 1.4s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes card-slide-in { from { translate: 100vmax 0; } }
@@ -376,7 +388,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .roll-label { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
 /* "Goes first", laid over the top of the winning die once it is put down. The callout covers the winner's area like
    its card (same grid cell, width and rotation) so the label lines up with the die's slot, above the dice canvas. */
-.roll-callout { position: relative; z-index: 3; width: min(100%, calc(100cqh - var(--board-gap))); height: 100%; pointer-events: none; --pad: calc(.25rem + 2px); }
+.roll-callout { position: relative; z-index: 3; width: var(--tile-w); height: var(--tile-h); pointer-events: none; --pad: calc(.25rem + 2px); }
 .roll-callout.seat-1 { grid-area: 1 / 1; justify-self: end; transform: rotate(180deg); }
 .roll-callout.seat-2 { grid-area: 1 / 2; justify-self: start; transform: rotate(180deg); }
 .roll-callout.seat-3 { grid-area: 2 / 2; justify-self: start; }
@@ -416,16 +428,18 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-flip svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .commander-flip:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
 /* The enlarged card is centered; its bottom faces a short edge of the screen. */
-/* Rendered inside the board (so the lifted seat can sit between the backdrop and the buttons) but covering the whole
+/* Rendered inside the board (so the lifted seat can sit between the close layer and the buttons) but covering the whole
    game screen: the board sits .5rem from its top and bottom and 2.5rem from its short edges. */
 .board:has(> .commander-zoom) { z-index: 4; }
+/* While a command zone is lifted, the table's controls fade out (before the cards move, HIDE_MS in CommanderZoom.tsx)
+   and the transparent .commander-zoom layer takes every tap; they come back once the cards are back under their slab. */
+.board .life-zone, .board .damage-open, .board > .pass-zone { transition: opacity .2s; }
+.board.zooming .life-zone, .board.zooming .damage-open, .board.zooming > .pass-zone { opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s .2s; }
 .commander-zoom, .commander-zoom-controls { position: absolute; inset: -.5rem -2.5rem; container-type: size; }
 .commander-zoom { z-index: 30; cursor: pointer; }
 .commander-zoom-controls { z-index: 32; pointer-events: none; }
 .commander-zoom-controls button { pointer-events: auto; }
 .commander-zoom-box { pointer-events: none; }
-/* Sized by the frame, but the backdrop reaches past it to cover the whole window (and the corner cards) on larger screens. */
-.commander-zoom-backdrop { position: absolute; inset: -100vmax; background: rgb(17 19 20 / .8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: pass-in .3s ease-out both; }
 /* Exactly the lifted front sleeve: the cards stay life-size in the enlarged view, even where that crops them slightly. */
 .commander-zoom-box { position: absolute; top: 50%; left: 50%; width: var(--card-w); height: var(--card-h); }
 @media (orientation: portrait) {
@@ -534,7 +548,7 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
   .pass-zone, .roll-start, .roll-again, .damage-close, .roll-callout-label { animation: none; }
   .roll-value { transition: none; }
   .commander-3d { animation: none; }
-  .commander-zoom-backdrop, .commander-swap, .commander-flip { animation: none; }
+  .commander-swap, .commander-flip { animation: none; }
   .undo-toast { animation: none; }
   .damage-tracker, .damage-tracker-track { transition: none; }
   .commander-3d { transition: none; }

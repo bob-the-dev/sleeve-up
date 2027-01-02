@@ -35,8 +35,10 @@ const OUT_END = 0.42
 /** Extra room past the screen edge (of the card height), for the fanned second card and the shadow. */
 const CLEARANCE = 0.3
 const EASING = 'cubic-bezier(.2, .8, .2, 1)'
-/** Above the slabs, the player areas and the backdrop (30), below the swap and flip buttons (32). */
+/** Above the slabs, the player areas and the close layer (30), below the swap and flip buttons (32). */
 const LIFTED_Z = '31'
+/** The table's controls fade out first (`.board.zooming` in styles.css, .2s); then the cards move. */
+const HIDE_MS = 200
 const GROUNDED = 'drop-shadow(0 0 0 rgb(0 0 0 / 0))'
 const LIFTED = 'drop-shadow(0 0 2.5rem rgb(0 0 0 / .75))'
 const HELD = 'drop-shadow(0 0 1.5rem rgb(0 0 0 / .6))'
@@ -45,7 +47,6 @@ const HELD = 'drop-shadow(0 0 1.5rem rgb(0 0 0 / .6))'
 export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngle, still, autoFocus = true, trackMotion = true, backShown = [], onFlip, onBackFound, onScale, onClosing, onClose }: Props) {
   const layer = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const backdrop = useRef<HTMLDivElement>(null)
   const swapButton = useRef<HTMLButtonElement>(null)
   const flipButton = useRef<HTMLButtonElement>(null)
   const closing = useRef(false)
@@ -59,9 +60,8 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
   const frontCard = commanders[0] as Commander | undefined
   const frontFlips = !!frontCard?.backImageUrl
   const touch = window.matchMedia?.('(pointer: coarse)').matches ?? false
-  // The backdrop dims the table as the cards lift off it; the buttons show once the cards are in place.
-  const backdropDelay = still ? undefined : { animationDelay: `${DURATION * OUT_END}ms` }
-  const buttonDelay = still ? undefined : { animationDelay: `${DURATION * 0.8}ms` }
+  // The buttons show once the cards are in place.
+  const buttonDelay = still ? undefined : { animationDelay: `${HIDE_MS + DURATION * 0.8}ms` }
 
   useEffect(() => {
     const update = () => setView({
@@ -106,6 +106,8 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
   const baseAngle = touch && matchingAngle ? -screenAngle : view.portrait ? 0 : -90
   const endAngle = baseAngle + (bottomDown ? 0 : 180) - (view.portrait ? 90 : 0)
   const end = endAngle + 360 * Math.round((originAngle - endAngle) / 360)
+  // The pose the cards are held in; a change (a turned phone) moves them, but opening is animated on its own.
+  const pose = useRef(`${end}|${view.portrait}`)
 
   const seatElement = () => (seat === undefined ? null : layer.current?.parentElement?.querySelector<HTMLElement>(`:scope > .table-seat.seat-${seat + 1}`) ?? null)
 
@@ -166,7 +168,7 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
     opened.current = true
     onScale?.(geometry.scale)
     hold(geometry)
-    if (canAnimate(element)) element.animate(geometry.frames, { duration: DURATION })
+    if (canAnimate(element)) element.animate(geometry.frames, { duration: DURATION, delay: HIDE_MS, fill: 'backwards' })
     return () => {
       for (const animation of element.getAnimations?.() ?? []) animation.cancel()
       for (const property of ['transform', 'transformOrigin', 'zIndex', 'filter'] as const) element.style[property] = ''
@@ -177,6 +179,8 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
 
   // A turned phone or resized window: move the held cards to their new place.
   useEffect(() => {
+    if (pose.current === `${end}|${view.portrait}`) return
+    pose.current = `${end}|${view.portrait}`
     if (!opened.current || closing.current) return
     const geometry = measure()
     if (!geometry) return
@@ -192,7 +196,7 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
     onClosing?.()
     const geometry = measure()
     if (!geometry || !canAnimate(geometry.element)) return onClose()
-    for (const fading of [backdrop.current, swapButton.current, flipButton.current]) fading?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DURATION * (1 - OUT_END), fill: 'forwards' })
+    for (const fading of [swapButton.current, flipButton.current]) fading?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DURATION * (1 - OUT_END), fill: 'forwards' })
     const back = geometry.frames.map((frame) => ({ ...frame, offset: 1 - (frame.offset as number) })).reverse()
     // Each segment's easing belongs to the keyframe that starts it.
     const easings = geometry.frames.map((frame) => frame.easing)
@@ -210,7 +214,6 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
     <>
       {/* The whole screen closes it; the button is for keyboard and screen reader users. */}
       <div className="commander-zoom" onClick={close}>
-        <div ref={backdrop} className="commander-zoom-backdrop" style={backdropDelay} />
         <button className="visually-hidden" type="button" autoFocus={autoFocus}>
           Close {playerName}&apos;s {commanders.length > 1 ? 'commanders' : 'commander'}, {commanders.map((commander) => commander.name).join(' and ')}
         </button>
