@@ -328,6 +328,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
    the player's view); in game the slab slides back over it, leaving it showing in the gaps and beside the active square. */
 @media (pointer: coarse) { :root { --mm: 5.2px; } }
 @media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 600px) { :root { --mm: 6.04px; } }
+/* The landing page's demo stands for a phone (iPhone 14 Plus: 926 px on the long side at 6.04 px per mm), whatever screen
+   shows it: scale its millimeter to the mock screen (the iframe plus the island inset, about 2.5rem) so cards and slabs
+   keep the phone's proportions. */
+:root:has(.demo-frame) { --mm: calc((100vmax + 2.5rem) * 6.04 / 926); }
 .table-seat {
   /* Life-size (--card-w, --card-h), so it overflows its seat.
      The 3D card uses 1/1.06 of its slot's width and 1/1.04 of its height (FIT in CommanderCard3D.tsx), room to sway.
