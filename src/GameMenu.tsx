@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 /** The active player's overflow menu, below Pass and Undo; holds the less common game actions. */
-export function GameMenu({ onEndGame, onCopyDebugLog, onScoop, onChangeCommander, playerName, canScoop }: { onEndGame: () => void; onCopyDebugLog: () => void; onScoop: () => void; onChangeCommander: () => void; playerName: string; canScoop: boolean }) {
+export function GameMenu({ onEndGame, onScoop, onChangeCommander, playerName, canScoop }: { onEndGame: () => void; onScoop: () => void; onChangeCommander: () => void; playerName: string; canScoop: boolean }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -38,16 +38,6 @@ export function GameMenu({ onEndGame, onCopyDebugLog, onScoop, onChangeCommander
           </button>
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onChangeCommander() }}>
             Change commander
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false)
-              onCopyDebugLog()
-            }}
-          >
-            Copy debug log
           </button>
         </div>
       )}

@@ -649,6 +649,28 @@ it('names the source, amounts and target in the toast when undoing damage', asyn
   expect(screen.getByText('Player 3 undid 3 poison to Player 1')).toBeInTheDocument()
 })
 
+it('hides player and commander names and changes tile colors from the settings, remembering the names choice', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  mockRolls()
+  const { unmount } = render(<App />)
+  await startGame(user)
+  const board = screen.getByRole('region', { name: 'Life totals' })
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await user.click(screen.getByRole('switch', { name: /Player names/ }))
+  await user.click(screen.getByRole('button', { name: 'Player 2' }))
+  await user.click(screen.getByRole('button', { name: 'All colors' }))
+  const swatch = within(screen.getByRole('group', { name: 'All colors' })).getAllByRole('button')[0]
+  await user.click(swatch)
+  expect(swatch).toHaveAttribute('aria-pressed', 'true')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument()
+  expect(board).toHaveClass('hide-player-names')
+  expect(board).not.toHaveClass('hide-commander-names')
+  unmount()
+  render(<App />)
+  expect(screen.getByRole('region', { name: 'Life totals' })).toHaveClass('hide-player-names')
+})
+
 it('keeps a debug log of presses and actions, including what undo reverted, outside the game', async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   mockRolls()
@@ -664,10 +686,11 @@ it('keeps a debug log of presses and actions, including what undo reverted, outs
   expect(events.at(-1)).toMatchObject({ kind: 'action', action: { type: 'undo' }, reverted: 'Player 1 undid 1 life loss', state: { life: [39, 40, 40, 40] } })
   expect(JSON.parse(localStorage.getItem('sleeve-up:debug-log')!)).toHaveLength(events.length)
 
-  await user.click(screen.getByRole('button', { name: 'Game menu' }))
-  await user.click(screen.getByRole('menuitem', { name: 'Copy debug log' }))
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await user.click(screen.getByRole('button', { name: 'Copy debug log' }))
   expect(await screen.findByText('Debug log copied')).toBeInTheDocument()
   expect(JSON.parse(await navigator.clipboard.readText()).at(-1)).toMatchObject({ kind: 'click', label: 'Copy debug log' })
+  await user.click(screen.getByRole('button', { name: 'Done' }))
 
   await endGame(user)
   expect(screen.getByRole('button', { name: 'Download debug log (JSON)' })).toBeInTheDocument()

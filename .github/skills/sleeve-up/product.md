@@ -71,7 +71,17 @@ Longer term, it should also help the group revisit the agreed bracket after the 
 - The round counter starts at 1 and increments only when the turn returns to the starting player.
 - Each log entry records the round, whose turn it was, the affected player, the net amount, life before and after, and a timestamp. Each life change is one net entry (seven quick −1 taps are "took 7 damage"); a change that cancels out leaves no entry. Turn passes are logged too (round, from, to, timestamp), so undo can hand the turn back; the play-by-play shows life changes and damage ("Ann dealt 5 commander damage and 2 combat damage to Bo").
 - The log is plain JSON so it can later be exported or used by the postgame bracket review.
-- For debugging, the app keeps a debug event log on the device, separate from the game's history: every button or control press (before and during the game, in setup, the menu and the summary), every game action, every undo together with what it reverted, and app events such as a resumed or discarded saved game, each with a timestamp and a small snapshot of the game (phase, round, active player, life totals, open damage menu). It keeps the last 1000 events across reloads and games. It can be copied from ☰ → "Copy debug log" (a toast confirms), downloaded as JSON from the game summary, or read from the browser console as `sleeveUpLog`.
+- For debugging, the app keeps a debug event log on the device, separate from the game's history: every button or control press (before and during the game, in setup, the menu and the summary), every game action, every undo together with what it reverted, and app events such as a resumed or discarded saved game, each with a timestamp and a small snapshot of the game (phase, round, active player, life totals, open damage menu). It keeps the last 1000 events across reloads and games. It can be copied from Settings → "Copy debug log" (a toast confirms), downloaded as JSON from the game summary, or read from the browser console as `sleeveUpLog`.
+
+## Settings
+
+App preferences live in a Settings dialog, separate from the game actions in ☰. It opens from the wordmark on the left edge during the game. It holds:
+
+- Names: show or hide player names and commander names on the life totals, separately. Remembered on the device across games.
+- Player colors: change any player's tile color during the game.
+- Copy debug log, and a link to the home page.
+
+Candidates for later: damage tracking switched mid-game, keep the screen awake, 3D effects on/off, card turning with phone tilt on/off, starting life, and clearing remembered names, commanders and the last pod.
 
 ## Future: postgame bracket review
 

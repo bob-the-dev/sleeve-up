@@ -19,6 +19,8 @@ import { hasWebGL } from './webgl'
 import { paletteColor, palettes, paletteStyle, seatColors } from './palettes'
 import { canPair, fetchCommander, isBackground, secondCardLabel, type Commander } from './scryfall'
 import { TileColorPicker } from './TileColorPicker'
+import { Settings } from './Settings'
+import { defaultPreferences, loadPreferences, savePreferences } from './preferences'
 import { useGameInputLock } from './useGameInputLock'
 import type { DemoFrame } from './demos'
 
@@ -160,8 +162,10 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [scramble, setScramble] = useState<number[]>([])
   // The seat whose menu opened the commander change dialog, while it is open.
   const [changingSeat, setChangingSeat] = useState<number | null>(null)
-  // The dialog needs typing and scrolling, which the lock blocks.
-  useGameInputLock(!demoFrame && changingSeat === null && (game.phase === 'roll' || game.phase === 'game'))
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [preferences, setPreferences] = useState(() => (demoFrame ? defaultPreferences : loadPreferences()))
+  // The dialogs need typing and scrolling, which the lock blocks.
+  useGameInputLock(!demoFrame && changingSeat === null && !settingsOpen && (game.phase === 'roll' || game.phase === 'game'))
 
   useEffect(() => {
     const current = Date.now()
@@ -479,10 +483,16 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       <div className="game-stage">
       <main className="game-screen" inert={inSetup}>
         <header className="game-side game-side-start">
-          <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
+          {inGame && !demoFrame ? (
+            <button className="wordmark settings-open" type="button" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+              SLEEVE UP <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
+            </button>
+          ) : (
+            <span className="wordmark">SLEEVE UP <span aria-hidden="true">✦</span></span>
+          )}
           {game.bracket && <span className="game-meta">Bracket {game.bracket}</span>}
         </header>
-        <section className={`board${slabs ? ' has-slabs' : ''}${game.phase === 'roll' ? ' tiles-away' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}`} aria-label="Life totals">
+        <section className={`board${slabs ? ' has-slabs' : ''}${game.phase === 'roll' ? ' tiles-away' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}${preferences.playerNames ? '' : ' hide-player-names'}${preferences.commanderNames ? '' : ' hide-commander-names'}`} aria-label="Life totals">
           <Suspense fallback={null}>
             <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={setSlabs} />
           </Suspense>
@@ -622,12 +632,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                   setTurnControl('pass')
                   dispatch({ type: 'scoop', at: new Date().toISOString() })
                 }}
-                onCopyDebugLog={() => {
-                  copyDebugLog().then(
-                    () => showToast('Debug log copied'),
-                    () => showToast('Could not copy the debug log'),
-                  )
-                }}
               />
             </div>
           )}
@@ -702,6 +706,25 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
 
       </div>
 
+      {inGame && !demoFrame && settingsOpen && (
+        <Settings
+          players={game.players}
+          palette={game.palette}
+          preferences={preferences}
+          onPreferences={(next) => {
+            setPreferences(next)
+            savePreferences(next)
+          }}
+          onColor={(seat, color) => dispatch({ type: 'set-player-color', player: seat, color })}
+          onCopyDebugLog={() => {
+            copyDebugLog().then(
+              () => showToast('Debug log copied'),
+              () => showToast('Could not copy the debug log'),
+            )
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       {inGame && !demoFrame && changingSeat !== null && (
         <CommanderChange
           players={game.players}

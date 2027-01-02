@@ -398,6 +398,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 
 .game-screen { position: relative; container-type: size; }
 .game-side { position: relative; z-index: 3; pointer-events: none; }
+.game-side button { pointer-events: auto; }
+.settings-open { display: flex; align-items: center; gap: .4rem; border: 0; color: var(--white); font-family: inherit; cursor: pointer; }
+.settings-open svg { width: .9rem; height: .9rem; fill: none; stroke: var(--yellow); stroke-width: 2.2; stroke-linecap: round; }
+.settings-open:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .commander-swap { position: absolute; top: 50%; left: calc(50% + min(75cqh, 43cqw)); z-index: 1; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--yellow); color: var(--black); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
 .commander-swap svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .commander-swap:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
@@ -546,7 +550,13 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
 .tile-color-grid .color-swatch { width: 100%; height: auto; aspect-ratio: 1; }
 
 /* Changing a commander during the game reuses the setup modal's look. */
-.commander-change .setup-top h1 { margin: 0; }
+.commander-change .setup-top h1, .settings .setup-top h1 { margin: 0; }
+.settings h2 { margin: 0 0 .6rem; color: var(--gray); font-size: .62rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.settings section { margin-bottom: 1.1rem; }
+.settings-links { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.settings-links .secondary-button { width: auto; min-height: 2.75rem; padding: 0 1rem; }
+.settings-links a { text-decoration: none; }
+.hide-player-names .player-name, .hide-commander-names .player-commander { display: none; }
 .change-seats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; margin-bottom: .9rem; }
 .change-seat { min-width: 0; min-height: 2.5rem; padding: .3rem .5rem; border: 1px solid var(--line); border-left: 6px solid var(--seat); border-radius: 6px; background: var(--surface); color: var(--gray); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .change-seat[aria-pressed="true"] { border-color: var(--yellow); border-left-color: var(--seat); color: var(--white); }
