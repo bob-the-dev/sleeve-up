@@ -3,6 +3,7 @@ import { brackets } from './brackets'
 import { loadCommanderHistory, saveCommanderHistory } from './commanderHistory'
 import { CommanderChange } from './CommanderChange'
 import { CommanderPicker } from './CommanderPicker'
+import { CommanderCard2D } from './CommanderCard2D'
 import { CommanderZoom } from './CommanderZoom'
 import { GameMenu } from './GameMenu'
 import { LifeButton } from './LifeButton'
@@ -156,16 +157,23 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   // Re-renders when an open life change's window closes, so its running delta disappears.
   const [now, setNow] = useState(Date.now)
   const [reduceMotion] = useState(prefersReducedMotion)
-  // Once the 3D slabs are drawn, the flat CSS life areas become transparent over them.
-  const [slabs, setSlabs] = useState(false)
+  const [preferences, setPreferences] = useState(() => {
+    const saved = loadPreferences()
+    return demoFrame ? { ...demoPreferences, use3D: saved.use3D } : saved
+  })
+  const [webgl, setWebgl] = useState(() => preferences.use3D && hasWebGL())
+  const [slabStatus, setSlabStatus] = useState<'loading' | 'ready' | 'fallback'>(() => preferences.use3D && webgl ? 'loading' : 'fallback')
+  const slabs = preferences.use3D && slabStatus === 'ready'
   const [revealed, setRevealed] = useState(0)
   // Bumped on every reroll, so each die is thrown again even when its result is the same.
   const [throwCount, setThrowCount] = useState(0)
-  const [diceTray, setDiceTray] = useState(hasWebGL)
+  const [trayAvailable, setDiceTray] = useState(webgl)
+  const diceTray = preferences.use3D && trayAvailable
   const [diceSettled, setDiceSettled] = useState(false)
   // The order the thrown dice are placed (and their seats revealed) in; seat order without the tray.
   const [revealOrder, setRevealOrder] = useState<number[] | null>(null)
   const [loaded3D, setLoaded3D] = useState(false)
+  const [threeReady, setThreeReady] = useState(false)
   // The throw (by throwCount) whose tray has drawn its first frame, or whose grace period for the rest has passed.
   const [trayReady, setTrayReady] = useState<number | null>(null)
   const [graceOver, setGraceOver] = useState<number | null>(null)
@@ -177,7 +185,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   // The seat whose menu opened the commander change dialog, while it is open.
   const [changingSeat, setChangingSeat] = useState<number | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [preferences, setPreferences] = useState(() => (demoFrame ? demoPreferences : loadPreferences()))
   // The dialogs need typing and scrolling, which the lock blocks.
   useEffect(() => {
     if (demoFrame) return
@@ -219,23 +226,42 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   }, [incompleteCommander])
 
   useEffect(() => {
-    if (demoFrame) return
+    if (!preferences.use3D || !webgl || loaded3D) return
     let done = false
-    const finish = () => {
-      if (!done) setLoaded3D(true)
+    const finish = (success: boolean) => {
+      if (done) return
       done = true
+      clearTimeout(timeout)
+      setLoaded3D(true)
+      setThreeReady(success)
+      if (!success) {
+        setDiceTray(false)
+        setSlabStatus('fallback')
+      }
     }
-    const timeout = setTimeout(finish, LOAD_TIMEOUT)
-    load3D().then(finish, () => {
-      // Offline or a failed download: roll with plain numbers instead.
-      setDiceTray(false)
-      finish()
+    const timeout = setTimeout(() => {
+      console.warn('3D assets timed out; using the flat display.')
+      finish(false)
+    }, LOAD_TIMEOUT)
+    load3D().then(() => finish(true), (error: unknown) => {
+      if (done) return
+      console.error('Could not load 3D assets; using the flat display.', error)
+      finish(false)
     })
     return () => {
       done = true
       clearTimeout(timeout)
     }
-  }, [demoFrame])
+  }, [preferences.use3D, webgl, loaded3D])
+
+  useEffect(() => {
+    if (slabStatus !== 'loading') return
+    const timeout = setTimeout(() => {
+      console.warn('3D slabs did not render; using the flat display.')
+      setSlabStatus('fallback')
+    }, LOAD_TIMEOUT)
+    return () => clearTimeout(timeout)
+  }, [slabStatus, threeReady])
 
   // The dice are only thrown once the table is drawn: the tray, every roll card face up and the life slabs.
   const rollCards = game.phase === 'roll' ? game.players.flatMap((player) => (player.commanders.length > 1 ? [0, 1] : [0]).map((slot) => `${player.id}:${slot}`)) : []
@@ -256,7 +282,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   // Scramble every unrevealed d20, then reveal the results one seat at a time.
   // Thrown 3D dice are revealed only once they have all come to rest.
   useEffect(() => {
-    if (!game.rolls || reduceMotion || game.phase !== 'roll') return
+    if (!game.rolls || reduceMotion || !preferences.use3D || game.phase !== 'roll') return
     if (diceTray && !diceSettled) {
       if (!throwing) return
       const timeout = setTimeout(() => setDiceSettled(true), DICE_TIMEOUT)
@@ -273,7 +299,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       clearInterval(scrambler)
       reveals.forEach(clearTimeout)
     }
-  }, [game.rolls, game.phase, game.players.length, reduceMotion, diceTray, diceSettled, throwing])
+  }, [game.rolls, game.phase, game.players.length, reduceMotion, preferences.use3D, diceTray, diceSettled, throwing])
 
   useEffect(() => {
     if (demoFrame) return
@@ -323,6 +349,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       setDiceSettled(false)
       setRevealOrder(null)
       setReadyCards(new Set())
+      setSlabStatus(preferences.use3D && webgl && (!loaded3D || threeReady) ? 'loading' : 'fallback')
     }
     return <GameSummary game={game} onRematch={() => {
       resetRoll()
@@ -333,11 +360,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       setBracket(null)
       setChoosingPalette(true)
       setDamageTracking(true)
-      setTurnControl(null)
-      setRevealed(0)
-      setDiceSettled(false)
-      setRevealOrder(null)
-      setReadyCards(new Set())
+      resetRoll()
       const history = loadNameHistory()
       setNameHistory(history)
       setNames(defaultNames(history, game.players.length))
@@ -363,7 +386,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const canHaveSecond = commanderSlot === 0 && (firstCommander?.pairings?.length ?? 0) > 0
   const setCommandZone = (zone: Commander[]) => setCommanders((current) => current.map((cards, seat) => (seat === commanderSeat ? zone : cards)))
   const activePlayer = game.activePlayer === null ? null : game.players[game.activePlayer]
-  const shownRolls = reduceMotion ? game.players.length : revealed
+  const shownRolls = reduceMotion || !preferences.use3D ? game.players.length : revealed
   const isRevealed = (seat: number) => (revealOrder ? revealOrder.indexOf(seat) : seat) < shownRolls
   const rollDone = game.phase === 'roll' && game.rolls !== null && shownRolls >= game.rolls.length
   const selectedBracket = brackets.find((option) => option.level === bracket)
@@ -501,16 +524,20 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
       : game.phase === 'roll'
         ? 'Rolling for first player…'
         : ''
+  const Card = preferences.use3D && webgl && threeReady ? CommanderCard3D : CommanderCard2D
+  const cardsLoading = preferences.use3D && webgl && !loaded3D
 
   return (
     <div className="game-root" style={paletteStyle(game.palette, game.players.map((player) => player.color))}>
       <div className="game-stage">
       <main className="game-screen" inert={inSetup}>
         <section className={`board${slabs ? ' has-slabs' : ''}${game.phase === 'roll' ? ' tiles-away' : ''}${throwing || !diceTray || reduceMotion ? ' throwing' : ''}${zoom || demoFrame?.zoomSeat !== undefined ? ' zooming' : ''}${preferences.playerNames ? '' : ' hide-player-names'}${preferences.commanderNames ? '' : ' hide-commander-names'}`} aria-label="Life totals">
-          <Suspense fallback={null}>
-            <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={setSlabs} />
-          </Suspense>
-          {(inGame || (game.phase === 'roll' && game.rolls)) && game.players.map((player) => {
+          {preferences.use3D && webgl && threeReady && (
+            <Suspense fallback={null}>
+              <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={(active) => setSlabStatus(active ? 'ready' : 'fallback')} />
+            </Suspense>
+          )}
+          {!cardsLoading && (inGame || (game.phase === 'roll' && game.rolls)) && game.players.map((player) => {
             // Each command zone lies on the table under its seat's slab, where it landed during the roll: the same
             // canvases stay on from the roll into the game, so the cards never reload. Enlarging lifts these very cards.
             const zoomed = demoFrame?.zoomSeat === player.id || zoom?.seat === player.id
@@ -524,7 +551,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               >
                 <Suspense fallback={null}>
                   {commanders.length === 0 ? (
-                    <CommanderCard3D
+                    <Card
                       playerName={player.name}
                       commander={null}
                       still={reduceMotion}
@@ -536,7 +563,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     [...commanders].sort((one, other) => one.id.localeCompare(other.id)).map((commander) => {
                       const index = commanders.indexOf(commander)
                       return (
-                        <CommanderCard3D
+                        <Card
                           key={commander.id}
                           playerName={player.name}
                           commander={commander}
@@ -706,6 +733,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               onClose={() => setZoom(null)}
             />
           )}
+          {preferences.use3D && slabStatus === 'loading' && (
+            <div className="board-loading" role="status">Loading 3D table…</div>
+          )}
+          {preferences.use3D && slabStatus === 'fallback' && (
+            <div className="board-fallback" role="status">3D unavailable; showing 2D.</div>
+          )}
         </section>
         {inGame && (
           <div className="undo-toast-region" role="status">
@@ -741,6 +774,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           onPreferences={(next) => {
             setPreferences(next)
             savePreferences(next)
+            if (next.use3D !== preferences.use3D) {
+              const supported = next.use3D && hasWebGL()
+              setWebgl(supported)
+              setSlabStatus(supported && (!loaded3D || threeReady) ? 'loading' : 'fallback')
+              if (next.use3D) setDiceTray(supported && (!loaded3D || threeReady))
+            }
           }}
           onColor={(seat, color) => dispatch({ type: 'set-player-color', player: seat, color })}
           onCopyDebugLog={() => {
@@ -972,12 +1011,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                     <span>{damageTracking ? 'Record commander, combat and non-combat damage and poison per player.' : 'Only + and − on life totals.'}</span>
                   </span>
                 </label>
-                <button className="primary-button" type="button" autoFocus disabled={!loaded3D} onClick={() => {
+                <button className="primary-button" type="button" autoFocus disabled={preferences.use3D && webgl && !loaded3D} onClick={() => {
                   dispatch({ type: 'confirm-rule-zero', damageTracking })
                   dispatch({ type: 'roll', rolls: rollD20s(game.players.length) })
                   setNudges(cardNudges(game.players.length))
                 }}>
-                  {loaded3D ? <>Roll for first player <span aria-hidden="true">→</span></> : 'Setting the table…'}
+                  {!preferences.use3D || !webgl || loaded3D ? <>Roll for first player <span aria-hidden="true">→</span></> : 'Setting the table…'}
                 </button>
               </>
             )}

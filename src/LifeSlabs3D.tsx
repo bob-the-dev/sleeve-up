@@ -895,7 +895,6 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       renderer.dispose()
       renderer.forceContextLoss()
       renderer.domElement.remove()
-      activeCallback.current(false)
     }
   }, [still, generation])
 

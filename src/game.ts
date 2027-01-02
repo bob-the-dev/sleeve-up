@@ -31,6 +31,8 @@ export type LifeEvent = {
   amount: number
   lifeBefore: number
   lifeAfter: number
+  /** This action eliminated the active player and automatically passed their turn. */
+  autoPass?: true
   /** ISO timestamp of the most recent change in this entry. */
   at: string
 }
@@ -81,6 +83,8 @@ export type DamageEvent = {
   dealt: DamageAmounts
   lifeBefore: number
   lifeAfter: number
+  /** This action eliminated the active player and automatically passed their turn. */
+  autoPass?: true
   at: string
 }
 
@@ -225,13 +229,21 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case 'adjust-life': {
       const target = state.players[action.player]
       if (state.phase !== 'game' || state.damage || state.activePlayer === null || !target || action.amount === 0 || elimination(state, target.id) === 'scoop') return state
-      return {
+      const updated = {
         ...state,
         players: state.players.map((player) =>
           player.id === action.player
             ? { ...player, life: player.life + action.amount }
             : player,
         ),
+      }
+      const pass = !isEliminated(state, state.activePlayer) && isEliminated(updated, state.activePlayer) &&
+        updated.players.some((player) => !isEliminated(updated, player.id))
+      const turn = pass ? nextTurn(updated, state.activePlayer) : { next: state.activePlayer, round: state.round }
+      return {
+        ...updated,
+        activePlayer: turn.next,
+        round: turn.round,
         log: logLifeChange(state.log, {
           type: 'life',
           round: state.round,
@@ -241,6 +253,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
           lifeBefore: target.life,
           lifeAfter: target.life + action.amount,
           at: action.at ?? new Date().toISOString(),
+          ...(pass ? { autoPass: true as const } : {}),
         }),
       }
     }
@@ -277,6 +290,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       return {
         ...state,
         log,
+        ...(last.autoPass ? { activePlayer: last.turnPlayer, round: last.round } : {}),
         players: state.players.map((player) => (player.id === last.player ? { ...player, life: last.lifeBefore } : player)),
       }
     }
@@ -327,7 +341,11 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
             }]
           : [],
       )
-      return { ...state, damage: null, log: [...state.log, ...events] }
+      const pass = !damage.out[state.activePlayer] && isEliminated(state, state.activePlayer) &&
+        state.players.some((player) => !isEliminated(state, player.id))
+      const turn = pass ? nextTurn(state, state.activePlayer) : { next: state.activePlayer, round: state.round }
+      const logged = events.map((event) => pass && event.player === state.activePlayer ? { ...event, autoPass: true as const } : event)
+      return { ...state, damage: null, activePlayer: turn.next, round: turn.round, log: [...state.log, ...logged] }
     }
     case 'swap-commanders': {
       // The damage menu fixes which commander deals commander damage, so the order can't change while it is open.
@@ -423,7 +441,7 @@ function isValidRoll(rolls: number[], count: number): boolean {
 export function openLifeChange(log: GameEvent[], player: number, now: number): LifeEvent | null {
   for (let index = log.length - 1; index >= 0; index--) {
     const event = log[index]
-    if (event.type === 'pass' || event.type === 'scoop') return null
+    if (event.type === 'pass' || event.type === 'scoop' || event.autoPass) return null
     if (event.type === 'damage' && event.player === player) return null
     if (event.type === 'life' && event.player === player) return now - Date.parse(event.at) < LIFE_CHANGE_WINDOW ? event : null
   }
@@ -436,7 +454,7 @@ function logLifeChange(log: GameEvent[], change: LifeEvent): GameEvent[] {
   // The merged change moves to the end: it is now the most recent action, so undo reverts it first.
   const rest = log.filter((event) => event !== open)
   const amount = open.amount + change.amount
-  return amount === 0 ? rest : [...rest, { ...open, amount, lifeAfter: change.lifeAfter, at: change.at }]
+  return amount === 0 ? rest : [...rest, { ...open, amount, lifeAfter: change.lifeAfter, at: change.at, ...(change.autoPass ? { autoPass: true as const } : {}) }]
 }
 
 /**

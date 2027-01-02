@@ -62,6 +62,16 @@ export function Settings({ players, palette, preferences, onPreferences, onColor
           {nameSwitch('playerNames', 'Player names', 'Shown on each life total.', 'Hidden on the life totals.')}
           {nameSwitch('commanderNames', 'Commander names', 'Shown next to the player name.', 'Hidden on the life totals.')}
         </section>
+        <section aria-labelledby="settings-display">
+          <h2 id="settings-display">Display</h2>
+          <label className="setup-switch">
+            <input type="checkbox" role="switch" checked={preferences.use3D} onChange={(event) => onPreferences({ ...preferences, use3D: event.target.checked })} />
+            <span className="setup-switch-text">
+              <strong>3D visuals</strong>
+              <span>{preferences.use3D ? '3D slabs, cards and dice.' : 'Flat slabs and cards, with immediate dice results.'}</span>
+            </span>
+          </label>
+        </section>
         <section className="settings-calibrate" aria-labelledby="settings-card-size">
           <h2 id="settings-card-size">Card size</h2>
           <p>Screens don't tell their real size. Hold a Magic card against the outline and adjust until they're equally wide, so cards show life-size.</p>

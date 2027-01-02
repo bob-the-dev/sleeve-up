@@ -14,11 +14,15 @@ What sets Sleeve Up apart is the damage menu: tap the sword on your area to deal
 
 The edge indicators remain visible above cards and dialogs; during damage mode, the current turn and damage source are both shown.
 
-The starting roll is confirmed with the sword-icon button. During play, the active player can choose Scoop from ☰; the turn advances to the next surviving player, and Undo restores the scooping player and their turn.
+The starting roll is confirmed with the sword-icon button. When the active player is eliminated, the turn automatically advances to the next surviving player. For damage entered in the damage menu, the pass waits until the menu closes, so lethal over-presses can be corrected. The active player can also choose Scoop from ☰. Undo restores the eliminated player and their turn; if nobody survives, the turn stays put.
+
+Open Settings from the Sleeve Up wordmark and turn off 3D visuals for flat life areas and commander cards. Starting-player results then appear immediately as random numbers from 1 to 20, without animated dice. Switch 3D back on in Settings; the choice is remembered on this device and also applies to the walkthroughs. Settings contains device preferences; ☰ contains game actions. While 3D loads, the board shows a loading screen instead of flashing the flat design.
+
+Text and controls on player colors stay white, with dark shadows for contrast.
 
 Every life change, damage instance, scoop and turn pass is logged. Ending the game (for now via "End game" in the ☰ menu below the active player's Pass and Undo buttons) shows the final totals and a play-by-play, plus the raw JSON log. Eliminated players appear in gray with the round and who eliminated them. Unattributed life loss shows "Cause unknown", while a scoop is labeled "Scooped". The sole surviving player is marked as the winner; if there is no sole survivor, no winner is inferred.
 
-For debugging, every button press, game action and undo (with what it reverted) is also recorded in a separate debug log on the device (the last 1000 events). Copy it from ☰ → Copy debug log, download it as JSON from the game summary, or use `sleeveUpLog.events()` / `sleeveUpLog.download()` in the browser console.
+For debugging, every button press, game action and undo (with what it reverted) is also recorded in a separate debug log on the device (the last 1000 events). Copy it from Settings → Copy debug log, download it as JSON from the game summary, or use `sleeveUpLog.events()` / `sleeveUpLog.download()` in the browser console.
 
 The board is always landscape, with two players on each long side of the device. In portrait, it rotates 90° to fill the screen; the setup and postgame summary stay upright and adapt to the screen. Life totals and damage tracker values use Blinker SemiBold. Commander cards are rendered in 3D inside square-cornered, matte, subtly scuffed sleeves with a Sleeve Up back, each card sitting slightly askew in its sleeve. The top two player areas face the players on the opposite side. Desktop browsers show a centered 19.5:9 landscape view on the app's pinstriped background, with commander cards free to extend past it. On desktop the inactive areas are no taller than the width of the active player's square.
 

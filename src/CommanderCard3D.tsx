@@ -27,7 +27,7 @@ import { hasWebGL } from "./webgl";
 import type { Commander } from "./scryfall";
 import { CARD_H, CARD_W, SLEEVE_H, SLEEVE_W, sleeveSlip } from "./sleeve";
 
-type Props = {
+export type CommanderCardProps = {
   playerName: string;
   commander: Commander | null;
   /** Reduced motion: a still, face-up card. */
@@ -258,7 +258,7 @@ export default function CommanderCard3D({
   resting = false,
   resolution = 1,
   onClick,
-}: Props) {
+}: CommanderCardProps) {
   const host = useRef<HTMLDivElement>(null);
   const readyCallback = useRef(onReady);
   const showBackRef = useRef(showBack);

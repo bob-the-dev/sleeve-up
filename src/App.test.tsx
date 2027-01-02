@@ -329,6 +329,53 @@ it('lets the pod reroll for the first player before starting', async () => {
   expect(screen.getByRole('article', { name: 'Player 2' })).toHaveAttribute('aria-current', 'true')
 })
 
+it('switches display modes in settings and remembers the choice without changing the game', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  saveGame({ ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 })
+  const { unmount } = render(<App />)
+  await user.click(screen.getByRole('button', { name: 'Game menu' }))
+  expect(screen.queryByRole('menuitem', { name: /Switch to/ })).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  await user.click(screen.getByRole('switch', { name: /3D visuals/ }))
+  expect(JSON.parse(localStorage.getItem('sleeve-up:preferences') ?? '{}')).toMatchObject({ use3D: false })
+  await user.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.getByLabelText('Player 1 life total')).toHaveTextContent('40')
+  expect(document.querySelector('.life-slabs')).not.toBeInTheDocument()
+  unmount()
+
+  render(<App />)
+  await user.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(screen.getByRole('switch', { name: /3D visuals/ })).not.toBeChecked()
+  await user.click(screen.getByRole('switch', { name: /3D visuals/ }))
+  expect(JSON.parse(localStorage.getItem('sleeve-up:preferences') ?? '{}')).toMatchObject({ use3D: true })
+  await user.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.getByLabelText('Player 1 life total')).toHaveTextContent('40')
+})
+
+it('shows immediate random results without dice or scrambling in 2D, including on reroll', async () => {
+  localStorage.setItem('sleeve-up:preferences', JSON.stringify({ use3D: false }))
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  render(<App />)
+  await enterNames(user, seatNames)
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  await skipCommanders(user)
+  await user.click(screen.getByRole('radio', { name: 'Bracket 3: Clash' }))
+  await user.click(screen.getByRole('button', { name: /continue/i }))
+  mockRolls()
+  await user.click(screen.getByRole('button', { name: /roll for first player/i }))
+  expect(screen.getByLabelText('Player 1 roll')).toHaveTextContent('3')
+  expect(screen.getByLabelText('Player 3 roll')).toHaveTextContent('19')
+  expect(screen.getByRole('button', { name: 'Start game, Player 3 goes first' })).toBeInTheDocument()
+  expect(document.querySelector('.dice-tray')).not.toBeInTheDocument()
+  expect(document.querySelector('.roll-die')).not.toBeInTheDocument()
+
+  vi.spyOn(Math, 'random').mockReturnValueOnce(0.2).mockReturnValueOnce(0.95).mockReturnValueOnce(0.5).mockReturnValueOnce(0.3)
+  await user.click(screen.getByRole('button', { name: 'Reroll for first player' }))
+  expect(screen.getByLabelText('Player 2 roll')).toHaveTextContent('20')
+  expect(screen.getByRole('button', { name: 'Start game, Player 2 goes first' })).toBeInTheDocument()
+})
+
 it('guides the pod through setup and tracks life and turns', async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   mockRolls()
@@ -438,6 +485,107 @@ it('allows life totals below zero without changing other players', () => {
   const playing = { ...initial, phase: 'game' as const, activePlayer: 0 }
   const result = gameReducer(playing, { type: 'adjust-life', player: 0, amount: -41 })
   expect(result.players.map((player) => player.life)).toEqual([-1, 40, 40, 40])
+})
+
+it('automatically passes on lethal life loss and undo restores the turn, round and merged change', () => {
+  const at = '2026-12-31T12:00:00.000Z'
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 3, startingPlayer: 0, round: 2 }
+  state.players[0].life = 0
+  state = gameReducer(state, { type: 'adjust-life', player: 3, amount: -39, at })
+  state = gameReducer(state, { type: 'adjust-life', player: 3, amount: -1, at })
+  expect(state).toMatchObject({ activePlayer: 1, round: 3 })
+  expect(state.log).toHaveLength(1)
+  saveGame(state)
+  state = loadSavedGame()!
+  state = gameReducer(state, { type: 'undo' })
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  expect(state.players[3].life).toBe(40)
+})
+
+it.each([
+  ['combat', 40],
+  ['nonCombat', 40],
+  ['commander', 21],
+  ['poison', 10],
+] as const)('passes after closing lethal %s damage, but not while it can be corrected', (kind, amount) => {
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 3, startingPlayer: 0, round: 2 }
+  state.players[0].life = 0
+  state = gameReducer(state, { type: 'open-damage', source: 3 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 3, kind, amount })
+  expect(elimination(state, 3)).not.toBeNull()
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 3, kind, amount: -1 })
+  expect(elimination(state, 3)).toBeNull()
+  state = gameReducer(state, { type: 'close-damage' })
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  state = gameReducer(state, { type: 'open-damage', source: 3 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 3, kind, amount: 1 })
+  state = gameReducer(state, { type: 'close-damage' })
+  expect(state).toMatchObject({ activePlayer: 1, round: 3 })
+  saveGame(state)
+  state = loadSavedGame()!
+  state = gameReducer(state, { type: 'undo' })
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  expect(elimination(state, 3)).toBeNull()
+})
+
+it('does not pass when the last remaining player is eliminated', () => {
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 3, startingPlayer: 0, round: 2 }
+  state.players.slice(0, 3).forEach((player) => { player.life = 0 })
+  state = gameReducer(state, { type: 'adjust-life', player: 3, amount: -40 })
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  expect(gameReducer(state, { type: 'pass-turn' })).toBe(state)
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.players[3].life).toBe(40)
+  state = gameReducer(state, { type: 'open-damage', source: 3 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 3, kind: 'poison', amount: 10 })
+  state = gameReducer(state, { type: 'close-damage' })
+  expect(state).toMatchObject({ activePlayer: 3, round: 2 })
+  state = gameReducer(state, { type: 'undo' })
+  expect(elimination(state, 3)).toBeNull()
+})
+
+it('keeps an automatic pass as a boundary between life changes', () => {
+  const at = '2026-12-31T12:00:00.000Z'
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: -1, at })
+  state = gameReducer(state, { type: 'adjust-life', player: 0, amount: -40, at })
+  state = gameReducer(state, { type: 'adjust-life', player: 2, amount: -1, at })
+  expect(state.log).toHaveLength(3)
+  state = gameReducer(state, { type: 'undo' })
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.activePlayer).toBe(0)
+  expect(state.players[2].life).toBe(39)
+})
+
+it('restores a lethal off-turn damage session after reload and undoes its automatic pass', () => {
+  let state: GameState = { ...newGame(), phase: 'game', activePlayer: 1, startingPlayer: 0 }
+  state = gameReducer(state, { type: 'open-damage', source: 0 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 1, kind: 'poison', amount: 10 })
+  state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'nonCombat', amount: 2 })
+  saveGame(state)
+  state = loadSavedGame()!
+  expect(state.activePlayer).toBe(1)
+  state = gameReducer(state, { type: 'close-damage' })
+  expect(state.activePlayer).toBe(2)
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.activePlayer).toBe(2)
+  state = gameReducer(state, { type: 'undo' })
+  expect(state.activePlayer).toBe(1)
+  expect(elimination(state, 1)).toBeNull()
+})
+
+it('shows the automatic pass and restores the turn with undo', async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  const game: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  game.players[0].life = 1
+  saveGame(game)
+  render(<App />)
+  await user.click(screen.getByRole('button', { name: 'Decrease Player 1 life' }))
+  expect(screen.getByText("Player 2's turn")).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Undo Player 1 took 1 damage' }))
+  expect(screen.getByText("Player 1's turn")).toBeInTheDocument()
+  expect(screen.getByLabelText('Player 1 life total')).toHaveTextContent('1')
 })
 
 it('merges taps on a player less than 2 seconds apart into one life change', () => {
@@ -942,6 +1090,21 @@ const card = (id: string, set: string, released: string, extra: object = {}) => 
   ...extra,
 })
 
+it('keeps 2D commander cards zoomable and shows their other face when turned', async () => {
+  const commander = toCommander(card('khm', 'khm', '2021-02-05'))!
+  const game = newGame()
+  game.players[0].commanders = [commander]
+  saveGame({ ...game, phase: 'game', activePlayer: 0, startingPlayer: 0 })
+  localStorage.setItem('sleeve-up:preferences', JSON.stringify({ use3D: false }))
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  render(<App />)
+  const image = screen.getByRole('img', { name: "Player 1's commander: Esika, God of the Tree" })
+  expect(image.querySelector('img')).toHaveAttribute('src', 'khm-front.jpg')
+  await user.click(screen.getByRole('button', { name: "Show Player 1's commander, Esika, God of the Tree" }))
+  await user.click(screen.getByRole('button', { name: 'Turn Esika, God of the Tree to its other face' }))
+  expect(image.querySelector('img')).toHaveAttribute('src', 'khm-back.jpg')
+})
+
 it('picks a commander from Scryfall by its front face, with another version, and remembers it', async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   const fetchMock = vi.fn(async (url: string) => {
@@ -1051,7 +1214,16 @@ it('only changes commanders in game outside the damage menu, and only accepts he
   expect(gameReducer(newGame(), { type: 'change-commanders', player: 1, commanders: [esika] }).players[1].commanders).toEqual([])
   expect(gameReducer(game, { type: 'set-player-color', player: 1, color: 'red' })).toBe(game)
   const colored = gameReducer(game, { type: 'set-player-color', player: 1, color: '#1a7444' })
-  expect(paletteStyle(colored.palette, colored.players.map((player) => player.color))).toMatchObject({ '--seat-1': '#e31f26', '--seat-2': '#1a7444', '--seat-ink-2': 'var(--white)' })
+  expect(paletteStyle(colored.palette, colored.players.map((player) => player.color))).toMatchObject({ '--seat-1': '#e31f26', '--seat-2': '#1a7444' })
+})
+
+it('keeps seat styling independent of light or dark foreground selection', () => {
+  expect(paletteStyle(257, ['#ffffff', '#000000', '#ffff00', '#000080'])).toEqual({
+    '--seat-1': '#ffffff',
+    '--seat-2': '#000000',
+    '--seat-3': '#ffff00',
+    '--seat-4': '#000080',
+  })
 })
 
 it('picks vivid, distinct prominent colors from art over dark and muddy tones', () => {
@@ -1152,7 +1324,6 @@ it('reports elimination causes and the sole winner, respecting undo and each dam
   state = gameReducer(state, { type: 'open-damage', source: 2 })
   state = gameReducer(state, { type: 'adjust-damage', player: 2, kind: 'poison', amount: 10 })
   state = gameReducer(state, { type: 'close-damage' })
-  state = gameReducer(state, { type: 'pass-turn' })
   state = gameReducer(state, { type: 'open-damage', source: 3 })
   state = gameReducer(state, { type: 'adjust-damage', player: 3, kind: 'commander', amount: 21 })
   state = gameReducer(state, { type: 'close-damage' })

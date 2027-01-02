@@ -66,6 +66,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .game-meta { overflow-wrap: anywhere; }
 .turn-summary, .damage-summary { color: var(--yellow); white-space: nowrap; }
 .board { grid-column: 2; flex: 1; min-height: 0; position: relative; isolation: isolate; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: var(--board-gap); container-type: size; --board-gap: .75rem; }
+.board-loading { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; background: var(--app-bg); color: var(--gray); font-size: .8rem; }
+.board-fallback { position: absolute; z-index: 40; bottom: .25rem; left: 50%; transform: translateX(-50%); padding: .3rem .5rem; border-radius: .25rem; background: var(--black); color: var(--white); font-size: .7rem; pointer-events: none; white-space: nowrap; }
 /* The areas (slabs) are at most 55mm in any direction, a little narrower than a card, and at most 2:1. They keep to the
    board's center. Unregistered properties, so the container units resolve against the board where they are used. */
 .board {
@@ -107,10 +109,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .player-card::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: var(--grain) 0 0 / 10rem; mix-blend-mode: overlay; -webkit-mask-image: radial-gradient(ellipse 80% 75% at 50% 100%, #000 0%, rgb(0 0 0 / .5) 45%, transparent 100%); mask-image: radial-gradient(ellipse 80% 75% at 50% 100%, #000 0%, rgb(0 0 0 / .5) 45%, transparent 100%); }
 .player-card.active { width: var(--active-w); }
 .game-root { display: contents; }
-.player-1 { grid-area: 1 / 1; justify-self: end; background-color: var(--seat-1); --on-card: var(--seat-ink-1); }
-.player-2 { grid-area: 1 / 2; justify-self: start; background-color: var(--seat-2); --on-card: var(--seat-ink-2); }
-.player-3 { grid-area: 2 / 2; justify-self: start; background-color: var(--seat-3); --on-card: var(--seat-ink-3); }
-.player-4 { grid-area: 2 / 1; justify-self: end; background-color: var(--seat-4); --on-card: var(--seat-ink-4); }
+.player-1 { grid-area: 1 / 1; justify-self: end; background-color: var(--seat-1); }
+.player-2 { grid-area: 1 / 2; justify-self: start; background-color: var(--seat-2); }
+.player-3 { grid-area: 2 / 2; justify-self: start; background-color: var(--seat-3); }
+.player-4 { grid-area: 2 / 1; justify-self: end; background-color: var(--seat-4); }
 .player-1, .player-2 { transform: rotate(180deg); }
 .player-body { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
 /* Borderless tap zones over the card: 25% per side for every player. */
@@ -118,7 +120,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .life-zone .life-icon { width: calc(1.375 * var(--control-unit)); height: calc(1.375 * var(--control-unit)); filter: drop-shadow(0 1px 2px rgb(17 19 20 / .8)); }
 /* The player's name (and commander below it), small at the top of the area, on the side furthest from the board center:
    top-right from the player's point of view for seats 1 and 3, top-left for seats 2 and 4. */
-.player-label { position: absolute; top: .35rem; left: .5rem; width: calc(100% - 1rem); display: flex; align-items: baseline; gap: .25rem; color: var(--white); text-shadow: 0 1px 2px rgb(17 19 20 / .8); pointer-events: none; }
+.player-label { position: absolute; top: .35rem; left: .5rem; width: calc(100% - 1rem); display: flex; align-items: baseline; gap: .25rem; color: var(--white); text-shadow: 0 1px 2px rgb(0 0 0 / .9), 0 0 3px rgb(0 0 0 / .8); pointer-events: none; }
 .player-1 .player-label, .player-3 .player-label { left: auto; right: .5rem; justify-content: flex-end; text-align: right; }
 .player-name, .player-commander { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-name { flex: 0 1 auto; }
@@ -132,8 +134,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .player-card.active .player-body:has(.damage-open) .life-zone { padding-bottom: calc(1.0375 * var(--control-unit)); }
 /* Same size on every card (based on the board, not the card): Blinker's digits are .637em tall, so .628 of a tile's
    height makes them 40% of it (30% on the active tile, .471); three digits (1.5em wide) still fit the active square. */
-/* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
-.life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc(var(--tile-h) * .628), calc(var(--tile-w) * .42)); line-height: 1; white-space: nowrap; }
+/* A dark shadow keeps white totals legible on light seat colors. */
+.life-total { color: var(--white); text-shadow: 0 0 .04em rgb(0 0 0 / .9), 0 .06em .08em rgb(0 0 0 / .85); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc(var(--tile-h) * .628), calc(var(--tile-w) * .42)); line-height: 1; white-space: nowrap; }
 .player-card.active .life-total { font-size: min(calc(var(--tile-h) * .471), calc(var(--active-w) * .42)); }
 .roll-value .life-total { font-size: calc(var(--tile-h) * .25); }
 .pass-zone { width: calc(var(--tile-w) - var(--active-w) - .5 * var(--control-unit)); height: var(--tile-h); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: calc(.5 * var(--control-unit)); animation: pass-in .45s ease-out both; }
@@ -167,11 +169,11 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .damage-open svg { width: calc(2.25 * var(--control-unit)); height: calc(2.25 * var(--control-unit)); flex: none; }
 /* While open, the X replaces the sword at the center of the board, filled with the source's seat color. */
 .damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: calc(3 * var(--control-unit)); height: calc(3 * var(--control-unit)); padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
-.damage-close svg { width: calc(1.375 * var(--control-unit)); height: calc(1.375 * var(--control-unit)); stroke-width: 2.75; }
-.damage-close.seat-1 { background: var(--seat-1); color: var(--seat-ink-1); }
-.damage-close.seat-2 { background: var(--seat-2); color: var(--seat-ink-2); }
-.damage-close.seat-3 { background: var(--seat-3); color: var(--seat-ink-3); }
-.damage-close.seat-4 { background: var(--seat-4); color: var(--seat-ink-4); }
+.damage-close svg { width: calc(1.375 * var(--control-unit)); height: calc(1.375 * var(--control-unit)); stroke-width: 2.75; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .9)); }
+.damage-close.seat-1 { background: var(--seat-1); }
+.damage-close.seat-2 { background: var(--seat-2); }
+.damage-close.seat-3 { background: var(--seat-3); }
+.damage-close.seat-4 { background: var(--seat-4); }
 /* Trackers fill the area below the name; a thin life strip runs underneath. */
 .damage-trackers { position: absolute; inset: calc(1.35 * var(--control-unit)) calc(.15 * var(--control-unit)) calc(.15 * var(--control-unit)); display: flex; flex-direction: column; gap: calc(.25 * var(--control-unit)); }
 /* Reserve space for both chevrons, even at the ends, so they never overlap a tracker. */
@@ -179,7 +181,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .damage-tracker-viewport { height: 100%; margin-inline: calc(2.1 * var(--control-unit)); overflow: clip; }
 .damage-tracker-track { height: 100%; display: flex; gap: var(--gap); transform: translateX(calc(-1 * var(--offset) * (50% + var(--gap) / 2))); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
 .damage-tracker-track > .damage-tracker { flex: 0 0 calc((100% - var(--gap)) / 2); }
-.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: calc(2 * var(--control-unit)); height: calc(2 * var(--control-unit)); padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--on-card); display: flex; align-items: center; justify-content: center; }
+.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: calc(2 * var(--control-unit)); height: calc(2 * var(--control-unit)); padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: transparent; color: var(--white); display: flex; align-items: center; justify-content: center; }
 .tracker-chevron svg { width: calc(1.5 * var(--control-unit)); height: calc(1.5 * var(--control-unit)); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .tracker-chevron-prev { left: 0; }
 .tracker-chevron-next { right: 0; }
@@ -190,7 +192,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .has-slabs .player-label { top: calc(.55 * var(--control-unit)); left: calc(.9 * var(--control-unit)); width: calc(100% - 1.8 * var(--control-unit)); }
 .has-slabs .player-1 .player-label, .has-slabs .player-3 .player-label { left: auto; right: calc(.9 * var(--control-unit)); }
 .self-damage { align-items: center; justify-content: center; }
-.self-damage-prompt { border: 0; background: transparent; padding: calc(.5 * var(--control-unit)); color: var(--on-card); font: 600 calc(1.2 * var(--control-unit)) Blinker, Roboto, system-ui, sans-serif; text-shadow: 0 1px 0 rgb(255 255 255 / .3), 0 -1px 1px rgb(0 0 0 / .45); }
+.self-damage-prompt { border: 0; background: transparent; padding: calc(.5 * var(--control-unit)); color: var(--white); font: 600 calc(1.2 * var(--control-unit)) Blinker, Roboto, system-ui, sans-serif; text-shadow: 0 1px 2px rgb(0 0 0 / .9), 0 0 3px rgb(0 0 0 / .8); }
 .has-slabs .self-damage-prompt { color: transparent; text-shadow: none; }
 /* Commander and poison meters fill in proportion to their lethal totals. */
 @property --fill { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
@@ -206,12 +208,13 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .has-slabs .tracker-meter::after, .has-slabs .tracker-meter-fill { visibility: hidden; }
 @keyframes meter-shimmer { to { background-position: 100% 0, 0 0; } }
 .has-slabs :is(.tracker-step, .tracker-chevron, .tracker-kind) > svg { visibility: hidden; }
-.tracker-step { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; display: flex; align-items: center; justify-content: center; }
+.tracker-step { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--white); opacity: .8; display: flex; align-items: center; justify-content: center; }
 .tracker-step .life-icon { width: var(--control-unit); height: var(--control-unit); }
-.tracker-value { display: flex; justify-content: center; align-items: center; gap: calc(.2 * var(--control-unit)); color: var(--on-card); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 calc(.1 * var(--control-unit)); }
+.tracker-value { display: flex; justify-content: center; align-items: center; gap: calc(.2 * var(--control-unit)); color: var(--white); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 calc(.1 * var(--control-unit)); }
 .tracker-kind { display: flex; flex: 0 0 auto; width: calc(1.45 * var(--control-unit)); height: calc(1.45 * var(--control-unit)); }
-.tracker-kind svg { width: 100%; height: 100%; fill: none; stroke: var(--on-card); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.tracker-count, .damage-life { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; color: var(--on-card); text-shadow: 0 1px 0 rgb(255 255 255 / .3), 0 -1px 1px rgb(0 0 0 / .45); font-variant-numeric: tabular-nums; }
+.tracker-kind svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tracker-chevron svg, .tracker-step svg, .tracker-kind svg { filter: drop-shadow(0 1px 2px rgb(0 0 0 / .9)); }
+.tracker-count, .damage-life { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; color: var(--white); text-shadow: 0 1px 2px rgb(0 0 0 / .9), 0 0 3px rgb(0 0 0 / .8); font-variant-numeric: tabular-nums; }
 .tracker-count { font-size: calc(1.7 * var(--control-unit)); }
 .damage-life { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); pointer-events: none; font-size: calc(2.5 * var(--control-unit)); line-height: 1; text-align: center; }
 .has-slabs :is(.tracker-count, .damage-life) { color: transparent; text-shadow: none; }
@@ -237,7 +240,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .undo-toast { max-width: 60%; margin: 0; padding: .6rem 1.1rem; border-radius: 999px; background: rgb(17 19 20 / .92); color: var(--white); box-shadow: 0 .3rem 1.2rem rgb(0 0 0 / .5); font-size: .9rem; font-weight: 700; text-align: center; animation: undo-toast 2.5s ease-out both; }
 @keyframes undo-toast { 0% { opacity: 0; transform: scale(.92); } 8%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 /* Beside the digits, centered on their ink (the total is lifted so its ink is centered). */
-.life-delta { position: absolute; top: 50%; left: 100%; transform: translateY(-50%); margin-left: calc(.3 * var(--control-unit)); font-family: Roboto, system-ui, sans-serif; font-size: var(--control-unit); font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.life-delta { position: absolute; top: 50%; left: 100%; transform: translateY(-50%); margin-left: calc(.3 * var(--control-unit)); font-family: Roboto, system-ui, sans-serif; font-size: var(--control-unit); font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 1px 2px rgb(0 0 0 / .9), 0 0 3px rgb(0 0 0 / .8); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .round-counter { text-align: center; margin: .3rem 0 0; }
 
 @media (hover: hover) and (pointer: fine) {
@@ -420,7 +423,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .dice-tray-marker { position: absolute; width: 0; height: 0; }
 /* The die shows the number; keep it for assistive technology only. */
 .roll-value:has(.roll-die) > .life-total { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.roll-label { font-size: calc(.7 * var(--control-unit)); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
+.roll-label { font-size: calc(.7 * var(--control-unit)); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--white); text-shadow: 0 1px 2px rgb(0 0 0 / .9), 0 0 3px rgb(0 0 0 / .8); }
 /* "Goes first", laid over the top of the winning die once it is put down. The callout covers the winner's area like
    its card (same grid cell, width and rotation) so the label lines up with the die's slot, above the dice canvas. */
 .roll-callout { position: relative; z-index: 3; width: var(--tile-w); height: var(--tile-h); pointer-events: none; --pad: calc(.25rem + 2px); }
@@ -489,19 +492,14 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .final-totals { overflow: auto; min-height: 0; }
 .final-totals ul, .play-by-play ol { list-style: none; margin: 0; padding: 0; }
 .final-totals ul { display: grid; gap: .4rem; margin-bottom: .8rem; }
-.seat-chip { border-radius: 6px; padding: .35rem .7rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem; color: var(--white); font-size: .75rem; }
+.seat-chip { border-radius: 6px; padding: .35rem .7rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem; color: var(--white); text-shadow: 0 1px 2px rgb(0 0 0 / .9), 0 0 3px rgb(0 0 0 / .8); font-size: .75rem; }
 .seat-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.seat-chip strong { color: var(--white); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: 1.25rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); }
+.seat-chip strong { color: var(--white); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: 1.25rem; text-shadow: inherit; }
 .seat-chip.seat-1, .seat-dot.seat-1 { background: var(--seat-1); }
 .seat-chip.seat-2, .seat-dot.seat-2 { background: var(--seat-2); }
 .seat-chip.seat-3, .seat-dot.seat-3 { background: var(--seat-3); }
 .seat-chip.seat-4, .seat-dot.seat-4 { background: var(--seat-4); }
-.seat-chip.seat-1 { color: var(--seat-ink-1); }
-.seat-chip.seat-2 { color: var(--seat-ink-2); }
-.seat-chip.seat-3 { color: var(--seat-ink-3); }
-.seat-chip.seat-4 { color: var(--seat-ink-4); }
-.seat-chip.lost { background: var(--gray); color: var(--black); }
-.seat-chip.lost strong { color: var(--black); text-shadow: none; }
+.seat-chip.lost { background: var(--gray); }
 .result-label { flex-basis: 100%; font-size: .6rem; font-weight: 700; }
 .damage-stats { flex-basis: 100%; font-size: .6rem; opacity: .85; }
 .play-by-play { overflow: auto; min-height: 0; }

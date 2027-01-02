@@ -54,7 +54,7 @@ function isCompatibleGame(value: unknown): value is GameState {
     if (!isObject(event)) return false
     switch (event.type) {
       case 'life':
-        return isShape({ round: isCount, turnPlayer: isSeat, player: isSeat, amount: isNumber, lifeBefore: isNumber, lifeAfter: isNumber, at: isTimestamp })(event)
+        return isShape({ round: isCount, turnPlayer: isSeat, player: isSeat, amount: isNumber, lifeBefore: isNumber, lifeAfter: isNumber, at: isTimestamp, autoPass: (value) => value === undefined || value === true })(event)
       case 'pass':
         return isShape({ round: isCount, from: isSeat, to: isSeat, at: isTimestamp })(event)
       case 'scoop':
@@ -70,6 +70,7 @@ function isCompatibleGame(value: unknown): value is GameState {
           lifeBefore: isNumber,
           lifeAfter: isNumber,
           at: isTimestamp,
+          autoPass: (value) => value === undefined || value === true,
         })(event)
       default:
         return false
