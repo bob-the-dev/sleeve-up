@@ -403,21 +403,20 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
   return true
 }
 
-/** Recessed commander/poison wells and raised combat pads follow the clipped carousel. */
+/** Recessed commander/poison wells follow the clipped carousel. */
 function updatePanels(panels: PanelEtch, card: HTMLElement, turned: boolean, now: number, still: boolean) {
   const w = card.offsetWidth
   const h = card.offsetHeight
   const viewport = card.querySelector<HTMLElement>('.damage-tracker-viewport')
   const clip = viewport ? boxOnCard(viewport, card) : null
-  const shapes = viewport && clip ? [...viewport.querySelectorAll<HTMLElement>('.damage-tracker')].map((tracker) => ({
+  const shapes = viewport && clip ? [...viewport.querySelectorAll<HTMLElement>('.tracker-commander, .tracker-poison')].map((tracker) => ({
     ...boxOnCard(tracker, card),
-    recessed: tracker.classList.contains('tracker-commander') || tracker.classList.contains('tracker-poison'),
     poison: tracker.classList.contains('tracker-poison'),
     fill: parseFloat(getComputedStyle(tracker).getPropertyValue('--fill')) / 100,
     radius: parseFloat(getComputedStyle(tracker).borderRadius) || 0,
   })) : []
   const moving = !still && clip && shapes.some((shape) =>
-    shape.recessed && shape.fill > 0 && shape.fill < 1 && shape.x < clip.x + clip.w && shape.x + shape.w > clip.x)
+    shape.fill > 0 && shape.fill < 1 && shape.x < clip.x + clip.w && shape.x + shape.w > clip.x)
   const phase = moving ? Math.floor(now / 100) : 0
   const key = JSON.stringify([w, h, clip, shapes, phase])
   if (key === panels.key) return false
@@ -431,7 +430,7 @@ function updatePanels(panels: PanelEtch, card: HTMLElement, turned: boolean, now
   context.fillRect(0, 0, ETCH_W, ETCH_H)
   if (clip && w && h) {
     const scale = ETCH_W / w
-    const reliefKey = JSON.stringify([w, h, clip, shapes.map(({ x, y, w, h, recessed, radius }) => [x, y, w, h, recessed, radius])])
+    const reliefKey = JSON.stringify([w, h, clip, shapes.map(({ x, y, w, h, radius }) => [x, y, w, h, radius])])
     if (reliefKey !== panels.reliefKey) {
       panels.reliefKey = reliefKey
       panels.relief.width = ETCH_W
@@ -444,16 +443,13 @@ function updatePanels(panels: PanelEtch, card: HTMLElement, turned: boolean, now
       relief.rect(clip.x, clip.y, clip.w, clip.h)
       relief.clip()
       relief.globalCompositeOperation = 'lighter'
-      for (const recessed of [true, false]) {
-        fillBlurred(relief, Math.min(w, h) * 0.012 * scale, recessed ? '#ff0000' : '#0000ff', (target) => {
-          for (const shape of shapes) {
-            if (shape.recessed !== recessed) continue
-            target.beginPath()
-            target.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
-            target.fill()
-          }
-        })
-      }
+      fillBlurred(relief, Math.min(w, h) * 0.012 * scale, '#ff0000', (target) => {
+        for (const shape of shapes) {
+          target.beginPath()
+          target.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
+          target.fill()
+        }
+      })
     }
     context.drawImage(panels.relief, 0, 0, ETCH_W, ETCH_H)
     context.save()
@@ -463,7 +459,7 @@ function updatePanels(panels: PanelEtch, card: HTMLElement, turned: boolean, now
     context.clip()
     context.globalCompositeOperation = 'lighter'
     for (const shape of shapes) {
-      if (!shape.recessed || shape.fill <= 0) continue
+      if (shape.fill <= 0) continue
       context.save()
       context.beginPath()
       context.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
@@ -532,7 +528,7 @@ vec2 etchAt(vec2 uv) {
 float etchHeight(vec2 uv) {
   vec4 panel = texture2D(panelMap, uv);
   return -etchDepth * etchOn * texture2D(etchMap, uv).g - iconDepth * iconOn * texture2D(iconMap, uv).g
-    + panelDepth * panelOn * (max(panel.b - panel.g, 0.0) - panel.r);
+    - panelDepth * panelOn * panel.r;
 }`,
       )
       .replace(
@@ -549,13 +545,13 @@ float etchShaded = etchGroove * (1.0 - etchWall);
 float etchCavity = etchGroove * (1.0 - etchTexel.y);
 vec4 panel = panelOn * texture2D(panelMap, vMapUv) * etchTop;
 vec4 panelLight = panelOn * texture2D(panelMap, vMapUv + panelShadow) * etchTop;
-// Liquid uses green; poison also uses blue, which must be subtracted from the raised-pad channel.
-float panelEdge = max(0.0, max(panelLight.b - panelLight.g, 0.0) - max(panel.b - panel.g, 0.0)) + max(0.0, panel.r - panelLight.r);
+// Liquid uses green; poison also uses blue to distinguish it from commander damage.
+float panelEdge = max(0.0, panel.r - panelLight.r);
 float poisonFill = min(panel.g, panel.b);
 float commanderFill = max(panel.g - panel.b, 0.0);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.004, 0.008), 0.8 * commanderFill);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.48, 0.18), 0.55 * poisonFill);
-diffuseColor.rgb *= (1.0 - 0.16 * panel.r + 0.08 * panel.b - 0.28 * panelEdge)
+diffuseColor.rgb *= (1.0 - 0.16 * panel.r - 0.28 * panelEdge)
   * (1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity);`,
       )
       .replace(

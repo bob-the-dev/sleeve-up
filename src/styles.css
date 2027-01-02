@@ -196,7 +196,6 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .tracker-commander::before, .tracker-poison::before { content: ""; position: absolute; z-index: 0; pointer-events: none; left: -20%; width: 140%; bottom: 0; height: var(--fill); border-radius: 45% 45% 0 0 / 5px 5px 0 0; background: linear-gradient(rgb(255 255 255 / .16), transparent 12%), var(--fill-color); animation: liquid-sway 2.4s ease-in-out infinite alternate; }
 .damage-tracker > * { position: relative; z-index: 1; }
 @keyframes liquid-sway { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
-.tracker-combat, .tracker-nonCombat { background: rgb(255 255 255 / .08); box-shadow: 0 2px 4px rgb(0 0 0 / .35), inset 0 1px 2px rgb(255 255 255 / .35), inset 0 -2px 2px rgb(0 0 0 / .2); }
 .has-slabs .damage-tracker { box-shadow: none; }
 .has-slabs .damage-tracker { background: transparent; }
 .has-slabs :is(.tracker-commander, .tracker-poison)::before { display: none; }
