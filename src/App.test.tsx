@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import App from './App'
+import App, { DemoApp } from './App'
 import Site from './Site'
 import { commanderKey, damageTaken, elimination, eliminationDetails, gameReducer, nextTurn, newGame, rollD20s, type GameState } from './game'
 import { loadLastPod, loadSavedGame, saveGame, saveLastPod, SAVE_VERSION } from './savedGame'
@@ -593,6 +593,9 @@ it('opens the damage menu from a sword and logs it in the play by play', async (
   await startGame(user)
   await user.click(screen.getByRole('button', { name: 'Deal damage from Player 1' }))
   expect(screen.getByText('Damage from Player 1')).toBeInTheDocument()
+  const second = screen.getByRole('article', { name: 'Player 2' })
+  expect([...second.querySelectorAll('.damage-tracker')].map((tracker) => tracker.classList[1]))
+    .toEqual(['tracker-combat', 'tracker-nonCombat', 'tracker-commander', 'tracker-poison'])
   expect(screen.queryByRole('button', { name: /pass turn/i })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /deal damage/i })).not.toBeInTheDocument()
   for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Add combat damage to Player 2' }))
@@ -614,6 +617,9 @@ it('opens the damage menu from a sword and logs it in the play by play', async (
   expect(screen.queryByRole('button', { name: 'Add combat damage to Player 1' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Add non-combat damage to Player 1' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Add poison to Player 1' })).toBeInTheDocument()
+  const first = screen.getByRole('article', { name: 'Player 1' })
+  expect([...first.querySelectorAll('.damage-tracker')].map((tracker) => tracker.classList[1]))
+    .toEqual(['tracker-nonCombat', 'tracker-poison'])
   await user.click(screen.getByRole('button', { name: 'Close damage from Player 2' }))
 
   // An eliminated player only shows why they are out, and gets no trackers.
@@ -632,6 +638,25 @@ it('opens the damage menu from a sword and logs it in the play by play', async (
   await endGame(user)
   expect(screen.getByText('Player 1 dealt 1 commander damage and 3 combat damage to Player 2')).toBeInTheDocument()
   expect(screen.getByText('Took 4 combat')).toBeInTheDocument()
+})
+
+it('fills commander damage and poison wells proportionally, capped at lethal', () => {
+  let game: GameState = { ...newGame(), phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  game = gameReducer(game, { type: 'open-damage', source: 0 })
+  const { container, rerender } = render(<DemoApp frame={{ game }} onCardReady={() => {}} />)
+  const fill = (kind: string) => container.querySelector<HTMLElement>(`.player-2 .tracker-${kind}`)!.style.getPropertyValue('--fill')
+  expect([fill('commander'), fill('poison')]).toEqual(['0%', '0%'])
+
+  game = gameReducer(game, { type: 'adjust-damage', player: 1, kind: 'commander', amount: 7 })
+  game = gameReducer(game, { type: 'adjust-damage', player: 1, kind: 'poison', amount: 5 })
+  rerender(<DemoApp frame={{ game }} onCardReady={() => {}} />)
+  expect(parseFloat(fill('commander'))).toBeCloseTo(100 / 3)
+  expect(fill('poison')).toBe('50%')
+
+  game = gameReducer(game, { type: 'adjust-damage', player: 1, kind: 'commander', amount: 20 })
+  game = gameReducer(game, { type: 'adjust-damage', player: 1, kind: 'poison', amount: 10 })
+  rerender(<DemoApp frame={{ game }} onCardReady={() => {}} />)
+  expect([fill('commander'), fill('poison')]).toEqual(['100%', '100%'])
 })
 
 it('names the source, amounts and target in the toast when undoing damage', async () => {

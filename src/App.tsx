@@ -40,6 +40,7 @@ const load3D = () => Promise.all([import('./CommanderCard3D'), import('./LifeSla
  * Past the first position the two fully visible trackers are centered, with the neighbors peeking in at the sides.
  */
 const TRACKER_WIDTH = 0.4
+const TRACKER_ORDER: readonly DamageKind[] = ['combat', 'nonCombat', 'commander', 'poison']
 
 function TrackerCarousel({ count, children }: { count: number; children: ReactNode }) {
   const [offset, setOffset] = useState(0)
@@ -364,7 +365,8 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const renderTrackers = (player: (typeof game.players)[number]) => {
     if (!damage || damage.out[player.id]) return null
     const taken = damageTaken(game, player.id)
-    const kinds = availableDamageKinds(game)
+    const available = availableDamageKinds(game)
+    const kinds = TRACKER_ORDER.filter((kind) => available.includes(kind))
     // Commander damage and poison show their running totals; combat and non-combat show this instance.
     const shown: Record<DamageKind, number> = {
       commander: taken.commander[commanderKey(damage.source, damage.commander)] ?? 0,
@@ -386,6 +388,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 <svg className="life-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg>
               </LifeButton>
               <span className="tracker-value">
+                <span className="tracker-kind"><DamageIcon kind={kind} /></span>
                 <span className="tracker-count" aria-label={`${player.name} ${damageLabels[kind]}`}>{shown[kind]}</span>
               </span>
               <LifeButton className="tracker-step" label={`Remove ${damageLabels[kind]} from ${player.name}`} direction={-1} holdStep={kind === 'poison' ? 1 : undefined} onAdjust={adjust}>
@@ -1051,6 +1054,16 @@ function SwordIcon() {
       <circle cx="3.75" cy="20.25" r="1" />
     </svg>
   )
+}
+
+function DamageIcon({ kind }: { kind: DamageKind }) {
+  if (kind === 'combat') return <SwordIcon />
+  const paths: Record<Exclude<DamageKind, 'combat'>, string> = {
+    commander: 'M3 7l4 4 5-7 5 7 4-4-2 12H5L3 7Zm2 14h14',
+    nonCombat: 'M13 2 5 13h6l-1 9 9-12h-6l1-8Z',
+    poison: 'M9 3h6M10 3v6l-5 8a3 3 0 0 0 2.5 4h9a3 3 0 0 0 2.5-4l-5-8V3M7 16h10',
+  }
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[kind]} /></svg>
 }
 
 type TurnGroup = { round: number; turnPlayer: number; events: (LifeEvent | DamageEvent | ScoopEvent)[] }

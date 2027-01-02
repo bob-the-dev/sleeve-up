@@ -215,6 +215,7 @@ type Slab = {
   twist: Spring
   etch: Etch
   icons: Etch
+  panels: Etch
 }
 
 /**
@@ -296,25 +297,27 @@ function boxOnCard(element: HTMLElement, card: HTMLElement) {
   for (let current: HTMLElement | null = element; current && current !== card; current = current.offsetParent as HTMLElement | null) {
     x += current.offsetLeft
     y += current.offsetTop
-  }
-  // Offsets also ignore the element's own transform (the sword button is centered with translateX(-50%)).
-  const transform = getComputedStyle(element).transform
-  if (transform && transform !== 'none') {
-    const matrix = new DOMMatrix(transform)
-    x += matrix.e
-    y += matrix.f
+    // Offsets ignore translations, including the moving damage carousel and centered buttons.
+    const transform = getComputedStyle(current).transform
+    if (transform && transform !== 'none') {
+      const matrix = new DOMMatrix(transform)
+      x += matrix.e
+      y += matrix.f
+    }
   }
   return { x, y, w: element.offsetWidth, h: element.offsetHeight }
 }
 
-/** Redraws the engraved +, − and sword icons when they or the card change. */
+/** Redraws the engraved controls and damage-type icons when their layout changes. */
 function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
   const w = card.offsetWidth
   const h = card.offsetHeight
-  const glyphs = w && h ? [...card.querySelectorAll<SVGSVGElement>('.life-zone > svg, .damage-open > svg')] : []
+  const glyphs = w && h ? [...card.querySelectorAll<SVGSVGElement>('.life-zone > svg, .damage-open > svg, .tracker-step > svg, .tracker-kind > svg, .tracker-chevron > svg')] : []
   const shapes = glyphs.map((svg) => {
     const button = svg.parentElement as HTMLElement
     const box = boxOnCard(button, card)
+    const viewport = svg.closest<HTMLElement>('.damage-tracker-viewport')
+    const clip = viewport ? boxOnCard(viewport, card) : null
     const style = getComputedStyle(button)
     const size = parseFloat(getComputedStyle(svg).width) || 0
     const x = box.x + box.w / 2
@@ -326,7 +329,7 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
     const parts = [...svg.querySelectorAll('path, circle')].map((part) => part instanceof SVGCircleElement
       ? { circle: [part.cx.baseVal.value, part.cy.baseVal.value, part.r.baseVal.value], d: '' }
       : { circle: null, d: part.getAttribute('d') ?? '' })
-    return { x, y, size, stroke, parts }
+    return { x, y, size, stroke, parts, clip }
   })
   const key = JSON.stringify([w, h, shapes])
   if (key === icons.key) return false
@@ -359,6 +362,12 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
     target.lineCap = 'round'
     target.lineJoin = 'round'
     for (const shape of shapes) {
+      target.save()
+      if (shape.clip) {
+        target.beginPath()
+        target.rect(shape.clip.x, shape.clip.y, shape.clip.w, shape.clip.h)
+        target.clip()
+      }
       // The icons are drawn on a 24-unit grid.
       const unit = shape.size / 24
       target.setTransform(base.translate(shape.x - shape.size / 2, shape.y - shape.size / 2).scale(unit))
@@ -371,6 +380,7 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
           target.stroke()
         } else target.stroke(new Path2D(part.d))
       }
+      target.restore()
     }
     target.setTransform(base)
   }
@@ -381,8 +391,70 @@ function updateIcons(icons: Etch, card: HTMLElement, turned: boolean) {
   return true
 }
 
+/** Recessed commander/poison wells and raised combat pads follow the clipped carousel. */
+function updatePanels(panels: Etch, card: HTMLElement, turned: boolean) {
+  const w = card.offsetWidth
+  const h = card.offsetHeight
+  const viewport = card.querySelector<HTMLElement>('.damage-tracker-viewport')
+  const clip = viewport ? boxOnCard(viewport, card) : null
+  const shapes = viewport && clip ? [...viewport.querySelectorAll<HTMLElement>('.damage-tracker')].map((tracker) => ({
+    ...boxOnCard(tracker, card),
+    recessed: tracker.classList.contains('tracker-commander') || tracker.classList.contains('tracker-poison'),
+    poison: tracker.classList.contains('tracker-poison'),
+    fill: parseFloat(getComputedStyle(tracker).getPropertyValue('--fill')) / 100,
+    radius: parseFloat(getComputedStyle(tracker).borderRadius) || 0,
+  })) : []
+  const key = JSON.stringify([w, h, clip, shapes])
+  if (key === panels.key) return false
+  panels.key = key
+  panels.on.value = shapes.length ? 1 : 0
+  panels.depth.value = Math.min(w, h) * 0.045
+  const toLight = new Vector2(KEY_DIRECTION.x, KEY_DIRECTION.y).normalize().multiplyScalar((turned ? -1 : 1) * Math.min(w, h) * 0.012)
+  panels.shadow.value.set(w ? toLight.x / w : 0, h ? toLight.y / h : 0)
+  const context = panels.canvas.getContext('2d')!
+  context.fillStyle = '#000'
+  context.fillRect(0, 0, ETCH_W, ETCH_H)
+  if (clip && w && h) {
+    const scale = ETCH_W / w
+    const layer = document.createElement('canvas')
+    layer.width = ETCH_W
+    layer.height = Math.max(1, Math.round(h * scale))
+    const drawing = layer.getContext('2d')!
+    drawing.fillStyle = '#000'
+    drawing.fillRect(0, 0, layer.width, layer.height)
+    drawing.setTransform(scale, 0, 0, scale, 0, 0)
+    drawing.beginPath()
+    drawing.rect(clip.x, clip.y, clip.w, clip.h)
+    drawing.clip()
+    drawing.globalCompositeOperation = 'lighter'
+    for (const recessed of [true, false]) {
+      fillBlurred(drawing, Math.min(w, h) * 0.012 * scale, recessed ? '#ff0000' : '#0000ff', (target) => {
+        for (const shape of shapes) {
+          if (shape.recessed !== recessed) continue
+          target.beginPath()
+          target.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
+          target.fill()
+        }
+      })
+    }
+    for (const shape of shapes) {
+      if (!shape.recessed || shape.fill <= 0) continue
+      drawing.save()
+      drawing.beginPath()
+      drawing.roundRect(shape.x, shape.y, shape.w, shape.h, shape.radius)
+      drawing.clip()
+      drawing.fillStyle = shape.poison ? '#00ff00' : '#008000'
+      drawing.fillRect(shape.x, shape.y + shape.h * (1 - shape.fill), shape.w, shape.h * shape.fill)
+      drawing.restore()
+    }
+    context.drawImage(layer, 0, 0, ETCH_W, ETCH_H)
+  }
+  panels.texture.needsUpdate = true
+  return true
+}
+
 /** Etches the life total into the slab's top face: unpainted, in the slab's own color, recessed with sloped walls. */
-function etchShader(material: MeshPhysicalMaterial, etch: Etch, icons: Etch) {
+function etchShader(material: MeshPhysicalMaterial, etch: Etch, icons: Etch, panels: Etch) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       etchMap: { value: etch.texture },
@@ -393,6 +465,10 @@ function etchShader(material: MeshPhysicalMaterial, etch: Etch, icons: Etch) {
       iconOn: icons.on,
       iconDepth: icons.depth,
       iconShadow: icons.shadow,
+      panelMap: { value: panels.texture },
+      panelOn: panels.on,
+      panelDepth: panels.depth,
+      panelShadow: panels.shadow,
     })
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vSlabZ;')
@@ -410,12 +486,18 @@ uniform sampler2D iconMap;
 uniform float iconOn;
 uniform float iconDepth;
 uniform vec2 iconShadow;
+uniform sampler2D panelMap;
+uniform float panelOn;
+uniform float panelDepth;
+uniform vec2 panelShadow;
 // The total's and the icons' grooves: x is the groove (feathered), y its depth (blurred into sloped walls).
 vec2 etchAt(vec2 uv) {
   return max(etchOn * texture2D(etchMap, uv).rg, iconOn * texture2D(iconMap, uv).rg);
 }
 float etchHeight(vec2 uv) {
-  return -etchDepth * etchOn * texture2D(etchMap, uv).g - iconDepth * iconOn * texture2D(iconMap, uv).g;
+  vec4 panel = texture2D(panelMap, uv);
+  return -etchDepth * etchOn * texture2D(etchMap, uv).g - iconDepth * iconOn * texture2D(iconMap, uv).g
+    + panelDepth * panelOn * (panel.b - panel.r);
 }`,
       )
       .replace(
@@ -430,7 +512,15 @@ float etchGroove = etchTexel.x * etchTop;
 float etchWall = max(etchOn * texture2D(etchMap, vMapUv + etchShadow).g, iconOn * texture2D(iconMap, vMapUv + iconShadow).g);
 float etchShaded = etchGroove * (1.0 - etchWall);
 float etchCavity = etchGroove * (1.0 - etchTexel.y);
-diffuseColor.rgb *= 1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity;`,
+vec4 panel = panelOn * texture2D(panelMap, vMapUv) * etchTop;
+vec4 panelLight = panelOn * texture2D(panelMap, vMapUv + panelShadow) * etchTop;
+float panelEdge = max(0.0, panelLight.b - panel.b) + max(0.0, panel.r - panelLight.r);
+float poisonFill = clamp((panel.g - 0.5) * 2.0, 0.0, 1.0);
+float commanderFill = clamp(panel.g * 2.0 - poisonFill, 0.0, 1.0);
+diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.5, 0.6 * commanderFill);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.48, 0.18), 0.55 * poisonFill);
+diffuseColor.rgb *= (1.0 - 0.16 * panel.r + 0.08 * panel.b - 0.28 * panelEdge)
+  * (1.0 - 0.28 * etchGroove - 0.3 * etchShaded - 0.15 * etchCavity);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -581,8 +671,9 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
       scene.add(mesh)
       const etch = createEtch()
       const icons = createEtch()
-      etchShader(material, etch, icons)
-      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch, icons }
+      const panels = createEtch()
+      etchShader(material, etch, icons, panels)
+      const slab: Slab = { mesh, width: 1, height: 1, base: new Color(), dim: 0, tiltX: spring(), tiltY: spring(), twist: spring(), etch, icons, panels }
       slabs[seat] = slab
       return slab
     }
@@ -689,8 +780,8 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
         }
         if (updateEtch(slab.etch, card, seat < 2)) dirty = true
         if (updateIcons(slab.icons, card, seat < 2)) dirty = true
-        // The engraved icons follow their buttons' CSS fade (hidden while a command zone is lifted).
-        const button = card.querySelector<HTMLElement>('.life-zone, .damage-open')
+        if (updatePanels(slab.panels, card, seat < 2)) dirty = true
+        const button = card.querySelector<HTMLElement>('.life-zone, .damage-open, .tracker-step, .tracker-chevron')
         const buttonStyle = button && getComputedStyle(button)
         const iconsOn = buttonStyle && buttonStyle.visibility !== 'hidden' ? Number(buttonStyle.opacity) : 0
         if (slab.icons.on.value !== iconsOn) {
@@ -779,6 +870,7 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
         slab?.mesh.material.dispose()
         slab?.etch.texture.dispose()
         slab?.icons.texture.dispose()
+        slab?.panels.texture.dispose()
       }
       floor.geometry.dispose()
       floor.material.dispose()
