@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type MouseEventHandler, useEffect, useRef, useState } from "react";
 import {
   AdditiveBlending,
   AmbientLight,
@@ -42,8 +42,11 @@ type Props = {
   className?: string;
   /** Called once the card has been drawn face up (or, without WebGL, once mounted). */
   onReady?: () => void;
-  /** Show the back face of a double-faced card: the sleeved card spins round and comes back with it (zoom only). */
+  /** Show the back face of a double-faced card: the sleeved card spins round and comes back with it. */
   showBack?: boolean;
+  /** Draws this many times sharper, for a card scaled up on screen (the table card lifted into the enlarged view). */
+  resolution?: number;
+  onClick?: MouseEventHandler<HTMLDivElement>;
 };
 
 /** How much of the box the card may use (height, width), leaving room for the sway. */
@@ -253,6 +256,8 @@ export default function CommanderCard3D({
   onReady,
   showBack = false,
   resting = false,
+  resolution = 1,
+  onClick,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const readyCallback = useRef(onReady);
@@ -260,8 +265,13 @@ export default function CommanderCard3D({
   const restingRef = useRef(resting);
   /** Lays a still card flat, or wakes a settled one to ease into its new pose. */
   const rest = useRef<(() => void) | null>(null);
-  /** Shows the wanted face straight away, for a still card. */
+  /** Shows the wanted face: straight away for a still card, otherwise by turning the card round. */
   const showFace = useRef<(() => void) | null>(null);
+  /** Loads a double-faced card's back face once it is known, without rebuilding the card. */
+  const loadBack = useRef<((url: string | null) => void) | null>(null);
+  const resolutionRef = useRef(resolution);
+  /** Redraws at the current layout size and resolution. */
+  const refit = useRef<(() => void) | null>(null);
   useEffect(() => {
     readyCallback.current = onReady;
     showBackRef.current = showBack;
@@ -273,12 +283,21 @@ export default function CommanderCard3D({
   useEffect(() => {
     showFace.current?.();
   }, [showBack]);
+  useEffect(() => {
+    resolutionRef.current = resolution;
+    refit.current?.();
+  }, [resolution]);
   const [webgl, setWebgl] = useState(hasWebGL);
   const label = commander
     ? `${playerName}'s commander: ${commander.name}`
     : `${playerName} has no commander`;
   const imageUrl = commander?.imageUrl ?? null;
-  const backImageUrl = variant === "zoom" ? commander?.backImageUrl ?? null : null;
+  const backImageUrl = commander?.backImageUrl ?? null;
+  const backUrlRef = useRef(backImageUrl);
+  useEffect(() => {
+    backUrlRef.current = backImageUrl;
+    loadBack.current?.(backImageUrl);
+  }, [backImageUrl]);
 
   useEffect(() => {
     const element = host.current;
@@ -297,7 +316,8 @@ export default function CommanderCard3D({
       setWebgl(false);
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const pixelRatio = () => Math.min(4, Math.min(window.devicePixelRatio, 2) * resolutionRef.current);
+    renderer.setPixelRatio(pixelRatio());
     element.appendChild(renderer.domElement);
 
     const scene = new Scene();
@@ -479,24 +499,27 @@ export default function CommanderCard3D({
         if (isStill) render();
       });
     }
-    if (backImageUrl) {
-      new TextureLoader().load(backImageUrl, (texture) => {
-        if (disposed) return texture.dispose();
+    let backLoading: string | null = null;
+    loadBack.current = (url) => {
+      if (!url || url === backLoading) return;
+      backLoading = url;
+      new TextureLoader().load(url, (texture) => {
+        if (disposed || backLoading !== url) return texture.dispose();
         texture.colorSpace = SRGBColorSpace;
         texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        backFaceTexture?.dispose();
         backFaceTexture = texture;
-        if (isStill && showBackRef.current && putFace(true)) render();
+        showFace.current?.();
       });
-    }
-    showFace.current = () => {
-      if (isStill && putFace(showBackRef.current)) render();
     };
+    loadBack.current(backUrlRef.current);
 
     const resize = () => {
       // Layout size, not the on-screen box: the enlarged card is rotated and scaled while it animates.
       const width = element.clientWidth;
       const height = element.clientHeight;
       if (width === 0 || height === 0) return;
+      renderer.setPixelRatio(pixelRatio());
       renderer.setSize(width, height);
       camera.aspect = width / height;
       // Keep the card (plus room to sway) inside the view in both directions.
@@ -508,6 +531,7 @@ export default function CommanderCard3D({
       camera.updateProjectionMatrix();
       if (isStill) render();
     };
+    refit.current = resize;
     const observer = new ResizeObserver(resize);
     observer.observe(element);
     resize();
@@ -520,6 +544,9 @@ export default function CommanderCard3D({
         render();
       };
       rest.current = pose;
+      showFace.current = () => {
+        if (putFace(showBackRef.current)) render();
+      };
       pose();
     } else {
       // Each card gets its own phase and slightly different speeds, so the seats never sway in unison.
@@ -562,6 +589,7 @@ export default function CommanderCard3D({
       rest.current = () => {
         if (!disposed) renderer.setAnimationLoop(frame);
       };
+      showFace.current = rest.current;
       renderer.setAnimationLoop(frame);
     }
 
@@ -595,14 +623,16 @@ export default function CommanderCard3D({
       backFaceTexture?.dispose();
       showFace.current = null;
       rest.current = null;
+      loadBack.current = null;
+      refit.current = null;
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [webgl, imageUrl, backImageUrl, still, variant]);
+  }, [webgl, imageUrl, still, variant]);
 
   return (
-    <div className={className} ref={host} role="img" aria-label={label}>
+    <div className={className} ref={host} role="img" aria-label={label} onClick={onClick}>
       {!webgl &&
         (imageUrl ? (
           <img src={(showBack && backImageUrl) || imageUrl} alt="" />

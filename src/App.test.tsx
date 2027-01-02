@@ -166,7 +166,7 @@ it('starts walkthroughs paused for reduced motion', async () => {
 it('points enlarged commanders toward the lower short edge, with a desktop right-edge default', () => {
   vi.stubGlobal('innerWidth', 844)
   vi.stubGlobal('innerHeight', 390)
-  const { container, rerender } = render(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} origin={null} originAngle={0} still onShown={() => {}} onClose={() => {}} />)
+  const { container, rerender } = render(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} originAngle={0} still onClose={() => {}} />)
   const box = container.querySelector('.commander-zoom-box')
   expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-90deg)' })
   vi.stubGlobal('innerWidth', 390)
@@ -174,7 +174,7 @@ it('points enlarged commanders toward the lower short edge, with a desktop right
   fireEvent.resize(window)
   expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-90deg)' })
   for (const originAngle of [188, 172, 8, -8]) {
-    rerender(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} origin={null} originAngle={originAngle} still onShown={() => {}} onClose={() => {}} />)
+    rerender(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} originAngle={originAngle} still onClose={() => {}} />)
     const angle = Number(/rotate\((-?\d+)deg\)/.exec(box!.getAttribute('style') ?? '')?.[1])
     expect(((angle % 360) + 360) % 360).toBe(270)
   }
@@ -190,7 +190,7 @@ it('follows device tilt and retains the last edge when nearly sideways', () => {
   vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }))
   vi.stubGlobal('innerWidth', 844)
   vi.stubGlobal('innerHeight', 390)
-  const { container } = render(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} origin={null} originAngle={0} still onShown={() => {}} onClose={() => {}} />)
+  const { container } = render(<CommanderZoom playerName="Alex" commanders={[]} onSwap={() => {}} originAngle={0} still onClose={() => {}} />)
   const box = container.querySelector('.commander-zoom-box')
   expect(box).toHaveStyle({ transform: 'translate(-50%, -50%) rotate(-90deg)' })
   const tilt = (beta: number) => {

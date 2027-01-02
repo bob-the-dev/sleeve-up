@@ -44,8 +44,11 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 
 .game-screen { background: var(--app-bg); color: var(--white); height: 100%; display: grid; grid-template: minmax(0, 1fr) / 1.5rem minmax(0, 1fr) 1.5rem; gap: .5rem; padding: .5rem; }
 /* The wordmark and bracket (left) and the turn and round (right) run along the short edges, rotated 90°, so the board gets the full height. */
-.game-side { text-shadow: 0 0 .5rem var(--black), 0 0 .2rem var(--black); writing-mode: vertical-rl; display: flex; align-items: center; justify-content: center; gap: 1.25rem; min-height: 0; white-space: nowrap; }
+.game-side { writing-mode: vertical-rl; display: flex; align-items: center; justify-content: center; gap: 1.25rem; min-height: 0; white-space: nowrap; }
 .game-side-start { transform: rotate(180deg); }
+/* Opaque black tags, so they read the same over the table cards as over the bare table. */
+.game-side > * { padding: .55rem .3rem; border-radius: .375rem; background: var(--black); }
+.game-side > :empty, .game-side > [aria-hidden="true"] { visibility: hidden; }
 .game-side .round-counter { margin: 0; }
 .game-header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: 0 .4rem .35rem; }
 .game-header > div { display: flex; align-items: center; gap: 1rem; }
@@ -109,8 +112,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .pass-zone.seat-4 { grid-area: 2 / 1; justify-self: start; }
 @keyframes pass-in { from { opacity: 0; } }
 /* The controls beside the active square lie over its commander card on the table, so they get a dark backing. */
-.pass-zone { --control-bg: rgb(17 19 20 / .8); }
-.pass-turn, .undo, .game-menu-toggle { backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.pass-zone { --control-bg: var(--black); }
 .pass-turn { width: 3.5rem; height: 3.5rem; border: .125rem solid var(--yellow); border-radius: .375rem; background: var(--control-bg); color: var(--yellow); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
 .pass-turn:hover { background: linear-gradient(rgb(250 202 48 / .1), rgb(250 202 48 / .1)), var(--control-bg); }
 /* The arrow points at the next player (clockwise): to the player's left for seats 1 and 3, across the table for seats 2 and 4. */
@@ -120,7 +122,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .undo { width: 3.5rem; height: 2.25rem; border: .0625rem solid rgb(255 255 255 / .35); border-radius: .375rem; background: var(--control-bg); color: var(--white); font-size: .55rem; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; }
 .undo svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .undo:hover:not(:disabled) { background: linear-gradient(rgb(255 255 255 / .08), rgb(255 255 255 / .08)), var(--control-bg); }
-.undo:disabled { opacity: .3; }
+.undo:disabled, .pass-turn:disabled { opacity: 1; color: rgb(255 255 255 / .3); border-color: rgb(255 255 255 / .12); }
 .undo.demo-undo { border-color: var(--yellow); color: var(--yellow); box-shadow: 0 0 0 .2rem var(--yellow); opacity: 1; }
 /* Damage menu. The sword opens it with this player as the source; it sits centered on the area's bottom edge, above the life zones. */
 .damage-open { position: absolute; z-index: 2; bottom: .35rem; left: 50%; transform: translateX(-50%); width: 2.25rem; height: 2.25rem; padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
@@ -337,13 +339,15 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 /* A revealed die's center, measured by the dice tray before the die slides there. */
 .roll-die-home { position: absolute; top: 50%; left: calc(var(--die-space) / 2); width: 0; height: 0; }
 .roll-reveal.center-left .roll-die-home { left: calc(100% - var(--die-space) / 2); }
-.commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; }
+.commander-3d { z-index: 1; height: var(--slot-h); width: var(--slot-w); pointer-events: none; transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
 .commander-3d canvas { display: block; position: absolute; inset: 0; }
 /* Held off screen until the table is drawn and the dice are thrown. */
 .board:not(.throwing) .commander-3d { animation-play-state: paused; }
 /* A partner or background fans out behind the first card, away from the center. */
 .commander-3d.second { z-index: 0; transform: translateX(-12%) rotate(-4deg); animation-delay: .1s; }
 .table-seat.center-left .commander-3d.second { transform: translateX(12%) rotate(4deg); }
+/* Lifted into view, the card behind sticks out past the front card's top edge (its name line readable) and is tappable. */
+.table-seat.lifted .commander-3d.second { transform: translate(-3%, -20%) rotate(-7deg) scale(.94); pointer-events: auto; cursor: pointer; }
 .commander-3d img, .commander-3d-back { position: absolute; inset: 5% auto 5% 50%; height: 90%; aspect-ratio: 63 / 88; transform: translateX(-50%); border-radius: 5.3% / 3.8%; object-fit: cover; }
 .commander-3d-back { background: var(--app-bg); border: .15rem solid var(--yellow); }
 .roll-value { display: flex; flex-direction: column; align-items: center; gap: .4rem; font-variant-numeric: tabular-nums; }
@@ -392,19 +396,21 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 
 .game-screen { position: relative; container-type: size; }
 .game-side { position: relative; z-index: 3; }
-.commander-zoom-card { position: absolute; inset: 0; pointer-events: none; }
-.commander-zoom-card canvas { display: block; }
 .commander-swap { position: absolute; top: 50%; left: calc(50% + min(75cqh, 43cqw)); z-index: 1; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--yellow); color: var(--black); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
 .commander-swap svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .commander-swap:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
 .commander-flip { position: absolute; top: -1.9rem; left: 50%; z-index: 2; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--black); color: var(--white); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
 .commander-flip svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .commander-flip:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
-.commander-zoom-slot { position: absolute; inset: 0; z-index: 1; transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
-.commander-zoom-slot.back { z-index: 0; cursor: pointer; transform: translate(-3%, -20%) rotate(-7deg) scale(.94); }
-.commander-zoom-card img { width: 100%; height: 100%; border-radius: 5.3% / 3.8%; object-fit: contain; }
 /* The enlarged card is centered; its bottom faces a short edge of the screen. */
-.commander-zoom { position: absolute; inset: 0; z-index: 5; container-type: size; cursor: pointer; }
+/* Rendered inside the board (so the lifted seat can sit between the backdrop and the buttons) but covering the whole
+   game screen: the board sits .5rem from its top and bottom and 2.5rem from its short edges. */
+.board:has(> .commander-zoom) { z-index: 4; }
+.commander-zoom, .commander-zoom-controls { position: absolute; inset: -.5rem -2.5rem; container-type: size; }
+.commander-zoom { z-index: 30; cursor: pointer; }
+.commander-zoom-controls { z-index: 32; pointer-events: none; }
+.commander-zoom-controls button { pointer-events: auto; }
+.commander-zoom-box { pointer-events: none; }
 /* Sized by the frame, but the backdrop reaches past it to cover the whole window (and the corner cards) on larger screens. */
 .commander-zoom-backdrop { position: absolute; inset: -100vmax; background: rgb(17 19 20 / .8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: pass-in .3s ease-out both; }
 .commander-zoom-box { --zoom-width: min(100cqh, 64cqw); position: absolute; top: 50%; left: 50%; width: var(--zoom-width); height: calc(var(--zoom-width) / (63 / 88) * 1.06 / 1.12); }
@@ -518,7 +524,7 @@ html.input-locked * { touch-action: none; user-select: none; -webkit-user-select
   .commander-zoom-backdrop, .commander-swap, .commander-flip { animation: none; }
   .undo-toast { animation: none; }
   .damage-tracker, .damage-tracker-track { transition: none; }
-  .commander-zoom-slot { transition: none; }
+  .commander-3d { transition: none; }
   .setup-switch input, .setup-switch input::after { transition: none; }
   .demo-preview { transition: none; }
 }

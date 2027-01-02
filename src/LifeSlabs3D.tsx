@@ -413,8 +413,19 @@ export default function LifeSlabs3D({ lives, colors, still, away, onActive }: Pr
     scene.add(light, light.target)
 
     const camera = new PerspectiveCamera()
-    const floor = new Mesh(new PlaneGeometry(1, 1), new ShadowMaterial({ opacity: 0.65 }))
-    const floorZ = -DEPTH - BEVEL * 2 - 40
+    const floorMaterial = new ShadowMaterial({ opacity: 0.65 })
+    // The table, with the commander cards lying on it, is flat DOM and not foreshortened like the slab walls. So the
+    // floor catches shadows where its world point lies but is drawn at that point's place on the board surface (w = 1),
+    // behind everything: shadows land on the cards down and right of the slabs, as the key light says.
+    floorMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <fog_vertex>',
+        '#include <fog_vertex>\n  gl_Position.z = 0.9999;\n  gl_Position.w = 1.0;',
+      )
+    }
+    const floor = new Mesh(new PlaneGeometry(1, 1), floorMaterial)
+    // Just below the slabs' bottoms, where the cards lie.
+    const floorZ = -DEPTH - BEVEL * 2 - 4
     floor.position.z = floorZ
     floor.receiveShadow = true
     floor.frustumCulled = false

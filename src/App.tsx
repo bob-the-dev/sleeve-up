@@ -127,7 +127,12 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   // The seat currently picking a commander; one sub-step per player, plus one for a partner or background when it fits.
   const [commanderSeat, setCommanderSeat] = useState(0)
   const [commanderSlot, setCommanderSlot] = useState<0 | 1>(0)
-  const [zoom, setZoom] = useState<{ seat: number; origin: HTMLElement; shown: boolean } | null>(null)
+  const [zoom, setZoom] = useState<{ seat: number; closing: boolean } | null>(null)
+  // Faces of double-faced commanders in the enlarged view, back faces looked up for older saves, and how much the
+  // lifted cards are scaled up on screen (they are drawn that much sharper).
+  const [backShown, setBackShown] = useState<string[]>([])
+  const [backLookups, setBackLookups] = useState<Record<string, string | null>>({})
+  const [liftScale, setLiftScale] = useState(1)
   const [bracket, setBracket] = useState<number | null>(null)
   const [damageTracking, setDamageTracking] = useState(true)
   // The pass zone remounts next to each new active player; keep keyboard focus on the button that moved it.
@@ -274,7 +279,9 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
 
   const markCardReady = (card: string) => setReadyCards((ready) => (ready.has(card) ? ready : new Set(ready).add(card)))
   const showToast = (text: string) => setToast((current) => ({ id: (current?.id ?? 0) + 1, text }))
-  const openCommander = (seat: number, origin: HTMLElement) => {
+  const withBacks = (commanders: Commander[]) =>
+    commanders.map((commander) => (commander.backImageUrl === undefined && commander.id in backLookups ? { ...commander, backImageUrl: backLookups[commander.id] } : commander))
+  const openCommander = (seat: number) => {
     // iOS only delivers device tilt after permission, which must be requested from this tap.
     if (window.matchMedia?.('(pointer: coarse)').matches) {
       const sensor = window.DeviceOrientationEvent as (typeof DeviceOrientationEvent & { requestPermission?: () => Promise<PermissionState> }) | undefined
@@ -284,7 +291,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
         // Without permission the card keeps its default orientation.
       }
     }
-    setZoom({ seat, origin, shown: false })
+    setZoom({ seat, closing: false })
   }
 
   if (game.phase === 'ended') {
@@ -481,46 +488,60 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           <Suspense fallback={null}>
             <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={setSlabs} />
           </Suspense>
-          {(inGame || (game.phase === 'roll' && game.rolls)) && game.players.map((player) => (
+          {(inGame || (game.phase === 'roll' && game.rolls)) && game.players.map((player) => {
             // Each command zone lies on the table under its seat's slab, where it landed during the roll: the same
-            // canvases stay on from the roll into the game, so the cards never reload.
-            <div
-              key={player.id}
-              className={`table-seat seat-${player.id + 1} center-${centerSide(player.id)}${inGame ? ' in-game' : ''}`}
-              style={{ ...nudges[player.id], visibility: (zoom?.seat === player.id && zoom.shown) || demoFrame?.zoomSeat === player.id ? 'hidden' : undefined }}
-            >
-              <Suspense fallback={null}>
-                {player.commanders[1] && (
-                  <CommanderCard3D
-                    key={player.commanders[1].id}
-                    playerName={player.name}
-                    commander={player.commanders[1]}
-                    className="commander-3d second"
-                    still={reduceMotion}
-                    resting={inGame}
-                    onReady={() => (inGame ? onDemoCardReady?.(player.commanders[1].id) : markCardReady(`${player.id}:1`))}
+            // canvases stay on from the roll into the game, so the cards never reload. Enlarging lifts these very cards.
+            const zoomed = demoFrame?.zoomSeat === player.id || zoom?.seat === player.id
+            const lifted = demoFrame?.zoomSeat === player.id || (zoom?.seat === player.id && !zoom.closing)
+            const commanders = withBacks(player.commanders)
+            return (
+              <div
+                key={player.id}
+                className={`table-seat seat-${player.id + 1} center-${centerSide(player.id)}${inGame ? ' in-game' : ''}${lifted ? ' lifted' : ''}`}
+                style={nudges[player.id]}
+              >
+                <Suspense fallback={null}>
+                  {commanders.length === 0 ? (
+                    <CommanderCard3D
+                      playerName={player.name}
+                      commander={null}
+                      still={reduceMotion}
+                      resting={inGame}
+                      onReady={() => !inGame && markCardReady(`${player.id}:0`)}
+                    />
+                  ) : (
+                    // A stable order keeps each canvas in place when the cards swap; the classes move them, so it animates.
+                    [...commanders].sort((one, other) => one.id.localeCompare(other.id)).map((commander) => {
+                      const index = commanders.indexOf(commander)
+                      return (
+                        <CommanderCard3D
+                          key={commander.id}
+                          playerName={player.name}
+                          commander={commander}
+                          className={`commander-3d${index > 0 ? ' second' : ''}`}
+                          still={reduceMotion}
+                          resting={inGame && !lifted}
+                          showBack={zoomed && backShown.includes(commander.id)}
+                          resolution={zoomed ? Math.max(1, liftScale) : 1}
+                          onClick={lifted && index > 0 && !demoFrame ? () => dispatch({ type: 'swap-commanders', player: player.id }) : undefined}
+                          onReady={() => (inGame ? onDemoCardReady?.(commander.id) : markCardReady(`${player.id}:${index}`))}
+                        />
+                      )
+                    })
+                  )}
+                </Suspense>
+                {inGame && !zoomed && player.commanders.length > 0 && (
+                  <button
+                    className="table-card-open"
+                    type="button"
+                    inert={!!damage}
+                    aria-label={`Show ${player.name}'s ${player.commanders.length > 1 ? 'commanders' : 'commander'}, ${player.commanders.map((commander) => commander.name).join(' and ')}`}
+                    onClick={() => openCommander(player.id)}
                   />
                 )}
-                <CommanderCard3D
-                  key={player.commanders[0]?.id}
-                  playerName={player.name}
-                  commander={player.commanders[0] ?? null}
-                  still={reduceMotion}
-                  resting={inGame}
-                  onReady={() => (inGame ? player.commanders[0] && onDemoCardReady?.(player.commanders[0].id) : markCardReady(`${player.id}:0`))}
-                />
-              </Suspense>
-              {inGame && player.commanders.length > 0 && (
-                <button
-                  className="table-card-open"
-                  type="button"
-                  inert={!!damage}
-                  aria-label={`Show ${player.name}'s ${player.commanders.length > 1 ? 'commanders' : 'commander'}, ${player.commanders.map((commander) => commander.name).join(' and ')}`}
-                  onClick={(event) => openCommander(player.id, event.currentTarget)}
-                />
-              )}
-            </div>
-          ))}
+              </div>
+            )
+          })}
           {game.players.map(renderPlayer)}
           {game.phase === 'roll' && game.rolls && diceTray && (
             <Suspense fallback={null}>
@@ -639,6 +660,40 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               <SwordIcon />
             </button>
           )}
+          {inGame && demoFrame?.zoomSeat !== undefined && (
+            <CommanderZoom
+              playerName={game.players[demoFrame.zoomSeat].name}
+              commanders={withBacks(game.players[demoFrame.zoomSeat].commanders)}
+              onSwap={() => {}}
+              seat={demoFrame.zoomSeat}
+              originAngle={seatAngle(demoFrame.zoomSeat)}
+              still
+              trackMotion={false}
+              autoFocus={false}
+              onScale={setLiftScale}
+              onClose={() => {}}
+            />
+          )}
+          {inGame && !demoFrame && zoom && game.players[zoom.seat].commanders.length > 0 && (
+            <CommanderZoom
+              playerName={game.players[zoom.seat].name}
+              commanders={withBacks(game.players[zoom.seat].commanders)}
+              onSwap={() => dispatch({ type: 'swap-commanders', player: zoom.seat })}
+              seat={zoom.seat}
+              originAngle={seatAngle(zoom.seat)}
+              still={reduceMotion}
+              backShown={backShown}
+              onFlip={(id) => setBackShown((shown) => (shown.includes(id) ? shown.filter((other) => other !== id) : [...shown, id]))}
+              onBackFound={(id, url) => setBackLookups((known) => ({ ...known, [id]: url }))}
+              onScale={setLiftScale}
+              onClosing={() => {
+                // The face resets as the cards go back down.
+                setBackShown([])
+                setZoom((current) => current && { ...current, closing: true })
+              }}
+              onClose={() => setZoom(null)}
+            />
+          )}
         </section>
         <footer className="game-side game-side-end">
           <span className="turn-summary" aria-live="polite">{turnSummary}</span>
@@ -651,32 +706,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
         )}
       </main>
 
-      {inGame && demoFrame?.zoomSeat !== undefined && (
-        <CommanderZoom
-          playerName={game.players[demoFrame.zoomSeat].name}
-          commanders={game.players[demoFrame.zoomSeat].commanders}
-          onSwap={() => {}}
-          origin={null}
-          originAngle={seatAngle(demoFrame.zoomSeat)}
-          still={reduceMotion}
-          trackMotion={false}
-          autoFocus={false}
-          onShown={() => {}}
-          onClose={() => {}}
-        />
-      )}
-      {inGame && !demoFrame && zoom && game.players[zoom.seat].commanders.length > 0 && (
-        <CommanderZoom
-          playerName={game.players[zoom.seat].name}
-          commanders={game.players[zoom.seat].commanders}
-          onSwap={() => dispatch({ type: 'swap-commanders', player: zoom.seat })}
-          origin={zoom.origin}
-          originAngle={seatAngle(zoom.seat)}
-          still={reduceMotion}
-          onShown={() => setZoom((current) => current && { ...current, shown: true })}
-          onClose={() => setZoom(null)}
-        />
-      )}
       </div>
 
       {inGame && !demoFrame && changingSeat !== null && (
