@@ -26,13 +26,14 @@ type Props = {
   onClose: () => void
 }
 
-/** Slide out from under the slab, lift toward the camera, then turn into view (fractions of DURATION). */
-const DURATION = 950
-const SLIDE_END = 0.28
-const LIFT_END = 0.5
-/** The cards slide this far (of their width) toward the nearest short edge, and grow this much as they lift. */
-const SLIDE = 0.22
-const LIFT = 1.08
+/**
+ * Slide out from under the slab, off the screen past the player's edge, then come back in above everything, turning
+ * into view (OUT_END is the fraction of DURATION spent sliding out). The cards never pass through the life totals.
+ */
+const DURATION = 1000
+const OUT_END = 0.42
+/** Extra room past the screen edge (of the card height), for the fanned second card and the shadow. */
+const CLEARANCE = 0.3
 const EASING = 'cubic-bezier(.2, .8, .2, 1)'
 /** Above the slabs, the player areas and the backdrop (30), below the swap and flip buttons (32). */
 const LIFTED_Z = '31'
@@ -59,7 +60,7 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
   const frontFlips = !!frontCard?.backImageUrl
   const touch = window.matchMedia?.('(pointer: coarse)').matches ?? false
   // The backdrop dims the table as the cards lift off it; the buttons show once the cards are in place.
-  const backdropDelay = still ? undefined : { animationDelay: `${DURATION * SLIDE_END}ms` }
+  const backdropDelay = still ? undefined : { animationDelay: `${DURATION * OUT_END}ms` }
   const buttonDelay = still ? undefined : { animationDelay: `${DURATION * 0.8}ms` }
 
   useEffect(() => {
@@ -109,14 +110,13 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
   const seatElement = () => (seat === undefined ? null : layer.current?.parentElement?.querySelector<HTMLElement>(`:scope > .table-seat.seat-${seat + 1}`) ?? null)
 
   /**
-   * The seat's transforms, in board space (offsets, so unaffected by the stage's own turn in portrait). They turn and
-   * scale the seat about its front card's center, so the card moves in a straight line while it turns.
+   * The seat's transforms, in board space (offsets, so unaffected by the stage's own turn in portrait). They turn the
+   * seat about its front card's center, so the card moves in a straight line while it turns. The cards stay life-size.
    */
   const measure = () => {
     const element = seatElement()
     const front = element?.querySelector<HTMLElement>('.commander-3d:not(.second)')
     if (!element || !front || !box.current || !layer.current || front.offsetWidth === 0) return null
-    const board = element.parentElement!
     const pivot = { x: front.offsetLeft + front.offsetWidth / 2, y: front.offsetTop + front.offsetHeight / 2 }
     const center = { x: element.offsetWidth / 2, y: element.offsetHeight / 2 }
     const turn = originAngle * Math.PI / 180
@@ -125,22 +125,27 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
       y: element.offsetTop + center.y + Math.sin(turn) * (pivot.x - center.x) + Math.cos(turn) * (pivot.y - center.y),
     }
     const target = { x: layer.current.offsetLeft + layer.current.offsetWidth / 2, y: layer.current.offsetTop + layer.current.offsetHeight / 2 }
-    // Sleeve widths: the card's slot leaves 1.06 for its sway, the enlarged box 1.12.
-    const scale = box.current.offsetWidth / 1.12 / (front.offsetWidth / 1.06)
-    const outward = Math.sign(rest.x - board.clientWidth / 2) || 1
-    const slid = { x: rest.x + outward * SLIDE * front.offsetWidth, y: rest.y }
-    const at = (point: { x: number; y: number }, angle: number, size: number) =>
-      `translate(${point.x - element.offsetLeft - pivot.x}px, ${point.y - element.offsetTop - pivot.y}px) rotate(${angle}deg) scale(${size})`
+    // Out toward the player's own edge (down, from their view), where the life-size card already runs off the screen,
+    // until its top edge (plus clearance) has passed the edge of the game screen.
+    const height = box.current.offsetHeight
+    const down = { x: -Math.sin(turn), y: Math.cos(turn) }
+    const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: tall } = layer.current
+    const screenEdge = Math.max(...[[left, top], [left + width, top], [left, top + tall], [left + width, top + tall]].map(([x, y]) => x * down.x + y * down.y))
+    const away = screenEdge - (rest.x * down.x + rest.y * down.y - height / 2) + CLEARANCE * height
+    const out = { x: rest.x + down.x * away, y: rest.y + down.y * away }
+    const at = (point: { x: number; y: number }, angle: number) =>
+      `translate(${point.x - element.offsetLeft - pivot.x}px, ${point.y - element.offsetTop - pivot.y}px) rotate(${angle}deg)`
     return {
       element,
       origin: `${pivot.x}px ${pivot.y}px`,
-      scale,
+      // The box is the sleeve at life size, like the table card, so normally 1; >1 only if the layouts disagree.
+      scale: box.current.offsetWidth / (front.offsetWidth / 1.06),
       frames: [
-        { offset: 0, transform: at(rest, originAngle, 1), zIndex: -2, filter: GROUNDED, easing: 'ease-in-out' },
-        { offset: SLIDE_END, transform: at(slid, originAngle, 1), zIndex: -2, filter: GROUNDED },
-        { offset: SLIDE_END, transform: at(slid, originAngle, 1), zIndex: Number(LIFTED_Z), filter: GROUNDED, easing: 'ease-out' },
-        { offset: LIFT_END, transform: at(slid, originAngle, LIFT), zIndex: Number(LIFTED_Z), filter: LIFTED, easing: EASING },
-        { offset: 1, transform: at(target, end, scale), zIndex: Number(LIFTED_Z), filter: HELD },
+        { offset: 0, transform: at(rest, originAngle), zIndex: -2, filter: GROUNDED, easing: 'ease-in' },
+        { offset: OUT_END, transform: at(out, originAngle), zIndex: -2, filter: GROUNDED },
+        // Off screen, it moves from under the slabs to above them, unseen.
+        { offset: OUT_END, transform: at(out, originAngle), zIndex: Number(LIFTED_Z), filter: LIFTED, easing: EASING },
+        { offset: 1, transform: at(target, end), zIndex: Number(LIFTED_Z), filter: HELD },
       ] as Keyframe[],
     }
   }
@@ -187,7 +192,7 @@ export function CommanderZoom({ playerName, commanders, onSwap, seat, originAngl
     onClosing?.()
     const geometry = measure()
     if (!geometry || !canAnimate(geometry.element)) return onClose()
-    for (const fading of [backdrop.current, swapButton.current, flipButton.current]) fading?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DURATION * (1 - SLIDE_END), fill: 'forwards' })
+    for (const fading of [backdrop.current, swapButton.current, flipButton.current]) fading?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DURATION * (1 - OUT_END), fill: 'forwards' })
     const back = geometry.frames.map((frame) => ({ ...frame, offset: 1 - (frame.offset as number) })).reverse()
     // Each segment's easing belongs to the keyframe that starts it.
     const easings = geometry.frames.map((frame) => frame.easing)

@@ -1,6 +1,13 @@
 /* Seat palettes and neutrals come from the Dictionary of Color Combinations
    (dictionaryofcolorcombinations.com); the yellow accent is custom. */
 :root {
+  /* One real millimeter in CSS px. Browsers don't know the screen's physical size, so estimate it per device type:
+     monitors come close to CSS mm (96 px per inch), tablets show about 5.2 CSS px per mm (iPad), phones about 6.04
+     (iPhone 14: 460 ppi at 3x). */
+  --mm: 1mm;
+  /* The commander card (63 × 88 mm) in its sleeve (66 × 91 mm), life-size on the table and enlarged alike. */
+  --card-w: calc(66 * var(--mm));
+  --card-h: calc(91 * var(--mm));
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --black: #111314;
   --white: #ffffff;
@@ -303,13 +310,13 @@ button:disabled { cursor: not-allowed; opacity: .48; }
    like the seat itself (same grid cell, width and rotation) and stays on from the roll into the game. The 3D card slides
    in from off screen while the dice roll and comes to rest near the area's top corner nearest the board's center (from
    the player's view); in game the slab slides back over it, leaving it showing in the gaps and beside the active square. */
+@media (pointer: coarse) { :root { --mm: 5.2px; } }
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 600px) { :root { --mm: 6.04px; } }
 .table-seat {
-  /* Life-size: the sleeved card is 68mm wide on an iPhone 14 (about 6.04 CSS px per mm), so it overflows its seat.
+  /* Life-size (--card-w, --card-h), so it overflows its seat.
      The 3D card uses 1/1.06 of its slot's width and 1/1.04 of its height (FIT in CommanderCard3D.tsx), room to sway.
      Its top edge and the side nearest the board's center sit 5% of the screen's short side (the phone's width) inside the
      area's, nudged per player by --nudge-x/--nudge-y (set by App, up to ±2vmin). */
-  --card-w: 411px;
-  --card-h: calc(var(--card-w) * 91 / 66);
   --slot-w: calc(var(--card-w) * 1.06);
   --slot-h: calc(var(--card-h) * 1.04);
   --card-inset: 5vmin;
@@ -402,7 +409,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .settings-open { display: flex; align-items: center; gap: .4rem; border: 0; color: var(--white); font-family: inherit; cursor: pointer; }
 .settings-open svg { width: .9rem; height: .9rem; fill: none; stroke: var(--yellow); stroke-width: 2.2; stroke-linecap: round; }
 .settings-open:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
-.commander-swap { position: absolute; top: 50%; left: calc(50% + min(75cqh, 43cqw)); z-index: 1; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--yellow); color: var(--black); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
+.commander-swap { position: absolute; top: 50%; left: calc(50% + var(--card-h) / 2 + 2.25rem); z-index: 1; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--yellow); color: var(--black); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
 .commander-swap svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .commander-swap:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }
 .commander-flip { position: absolute; top: -1.9rem; left: 50%; z-index: 2; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--black); color: var(--white); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
@@ -419,10 +426,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .commander-zoom-box { pointer-events: none; }
 /* Sized by the frame, but the backdrop reaches past it to cover the whole window (and the corner cards) on larger screens. */
 .commander-zoom-backdrop { position: absolute; inset: -100vmax; background: rgb(17 19 20 / .8); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); animation: pass-in .3s ease-out both; }
-.commander-zoom-box { --zoom-width: min(100cqh, 64cqw); position: absolute; top: 50%; left: 50%; width: var(--zoom-width); height: calc(var(--zoom-width) / (63 / 88) * 1.06 / 1.12); }
+/* Exactly the lifted front sleeve: the cards stay life-size in the enlarged view, even where that crops them slightly. */
+.commander-zoom-box { position: absolute; top: 50%; left: 50%; width: var(--card-w); height: var(--card-h); }
 @media (orientation: portrait) {
-  .commander-zoom-box { --zoom-width: min(90cqh, calc(58cqw * (63 / 88) * 1.12 / 1.06)); }
-  .commander-swap { left: calc(50% + min(70cqh, 39cqw)); top: 50cqh; transform: translate(-50%, -50%) rotate(-90deg); }
+  .commander-swap { transform: translate(-50%, -50%) rotate(-90deg); }
 }
 
 .summary-screen { background: var(--app-bg); color: var(--white); height: 100%; display: flex; flex-direction: column; padding: .75rem 1rem; }
