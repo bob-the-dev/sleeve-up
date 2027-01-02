@@ -88,17 +88,14 @@ const TABLE_GRACE = 2500
 /** The roll button waits this long at most for the 3D code (ms). */
 const LOAD_TIMEOUT = 10000
 const TOAST_DURATION = 2500
-/** In game, each commander card peeks in from the screen corner nearest its seat, tilted by this many degrees. */
-const PEEK_TILT = 8
-// Seen from the player, seat 1 and 3's screen corner is on their right, 2 and 4's on their left; seats 1 and 2 face the other way.
-/** The side of a seat's area nearest the board's center, from that player's view (the top seats are turned round). */
-/** How far each seat's roll card strays from its target spot, at most this far either way on each axis (vmin). */
+/** How far each seat's commander card strays from its target spot, at most this far either way on each axis (vmin). */
 const CARD_NUDGE = 2
 const cardNudges = (count: number) =>
   Array.from({ length: count }, () => ({ '--nudge-x': `${((Math.random() * 2 - 1) * CARD_NUDGE).toFixed(2)}vmin`, '--nudge-y': `${((Math.random() * 2 - 1) * CARD_NUDGE).toFixed(2)}vmin` }) as CSSProperties)
+/** The side of a seat's area nearest the board's center, from that player's view (the top seats are turned round). */
 const centerSide = (seat: number) => (seat % 2 === 0 ? 'left' : 'right')
-const peekSide = (seat: number) => (seat % 2 === 0 ? 'right' : 'left')
-const peekAngle = (seat: number) => (seat < 2 ? 180 : 0) + (peekSide(seat) === 'right' ? PEEK_TILT : -PEEK_TILT)
+/** The on-screen rotation of a seat's area: the top seats are turned round. */
+const seatAngle = (seat: number) => (seat < 2 ? 180 : 0)
 const defaultNames = (history: NameHistory, count: number) =>
   Array.from({ length: count }, (_, seat) => history.seats[seat] ?? '')
 
@@ -409,7 +406,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
             {relevantCommander && <span className="player-commander">{relevantCommander.name}</span>}
           </span>
           {game.phase === 'roll' && game.rolls ? (
-            <div className={`roll-reveal center-${centerSide(player.id)}${isRevealed(player.id) ? ' revealed' : ''}`} style={nudges[player.id]}>
+            <div className={`roll-reveal center-${centerSide(player.id)}${isRevealed(player.id) ? ' revealed' : ''}`}>
               {/* Where the die ends up once revealed (the tray plans around it while the slot still slides). */}
               {diceTray && <span className="roll-die-home" data-die-home={player.id} aria-hidden="true" />}
               <div className="roll-value">
@@ -424,19 +421,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                 )}
                 {isWinner && !diceTray && <span className="roll-label">Goes first</span>}
               </div>
-              <Suspense fallback={<div className="commander-3d" />}>
-                {player.commanders[1] && (
-                  <CommanderCard3D
-                    key={player.commanders[1].id}
-                    playerName={player.name}
-                    commander={player.commanders[1]}
-                    className="commander-3d second"
-                    still={reduceMotion}
-                    onReady={() => markCardReady(`${player.id}:1`)}
-                  />
-                )}
-                <CommanderCard3D key={player.commanders[0]?.id} playerName={player.name} commander={player.commanders[0] ?? null} still={reduceMotion} onReady={() => markCardReady(`${player.id}:0`)} />
-              </Suspense>
             </div>
           ) : damage && !damage.out[player.id] ? (
             renderTrackers(player)
@@ -497,6 +481,46 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           <Suspense fallback={null}>
             <LifeSlabs3D lives={game.players.map((player) => player.life)} colors={seatColors(game.palette, game.players.map((player) => player.color)).join(' ')} still={reduceMotion} away={game.phase === 'roll'} onActive={setSlabs} />
           </Suspense>
+          {(inGame || (game.phase === 'roll' && game.rolls)) && game.players.map((player) => (
+            // Each command zone lies on the table under its seat's slab, where it landed during the roll: the same
+            // canvases stay on from the roll into the game, so the cards never reload.
+            <div
+              key={player.id}
+              className={`table-seat seat-${player.id + 1} center-${centerSide(player.id)}${inGame ? ' in-game' : ''}`}
+              style={{ ...nudges[player.id], visibility: (zoom?.seat === player.id && zoom.shown) || demoFrame?.zoomSeat === player.id ? 'hidden' : undefined }}
+            >
+              <Suspense fallback={null}>
+                {player.commanders[1] && (
+                  <CommanderCard3D
+                    key={player.commanders[1].id}
+                    playerName={player.name}
+                    commander={player.commanders[1]}
+                    className="commander-3d second"
+                    still={reduceMotion}
+                    resting={inGame}
+                    onReady={() => (inGame ? onDemoCardReady?.(player.commanders[1].id) : markCardReady(`${player.id}:1`))}
+                  />
+                )}
+                <CommanderCard3D
+                  key={player.commanders[0]?.id}
+                  playerName={player.name}
+                  commander={player.commanders[0] ?? null}
+                  still={reduceMotion}
+                  resting={inGame}
+                  onReady={() => (inGame ? player.commanders[0] && onDemoCardReady?.(player.commanders[0].id) : markCardReady(`${player.id}:0`))}
+                />
+              </Suspense>
+              {inGame && player.commanders.length > 0 && (
+                <button
+                  className="table-card-open"
+                  type="button"
+                  inert={!!damage}
+                  aria-label={`Show ${player.name}'s ${player.commanders.length > 1 ? 'commanders' : 'commander'}, ${player.commanders.map((commander) => commander.name).join(' and ')}`}
+                  onClick={(event) => openCommander(player.id, event.currentTarget)}
+                />
+              )}
+            </div>
+          ))}
           {game.players.map(renderPlayer)}
           {game.phase === 'roll' && game.rolls && diceTray && (
             <Suspense fallback={null}>
@@ -616,31 +640,6 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
             </button>
           )}
         </section>
-        {inGame && game.players.map((player) => player.commanders.length > 0 && (
-          <button
-            key={player.id}
-            className={`commander-peek seat-${player.id + 1}${damage ? ' peek-away' : player.id === game.activePlayer ? ' peek-active' : ''}`}
-            type="button"
-            inert={!!damage}
-            aria-label={`Show ${player.name}'s ${player.commanders.length > 1 ? 'commanders' : 'commander'}, ${player.commanders.map((commander) => commander.name).join(' and ')}`}
-            style={{ transform: `rotate(${peekAngle(player.id)}deg)`, visibility: (zoom?.seat === player.id && zoom.shown) || demoFrame?.zoomSeat === player.id ? 'hidden' : undefined }}
-            onClick={(event) => openCommander(player.id, event.currentTarget)}
-          >
-            <Suspense fallback={null}>
-              {player.commanders.map((commander, index) => (
-                <CommanderCard3D
-                  key={commander.id}
-                  playerName={player.name}
-                  commander={commander}
-                  still
-                  variant="peek"
-                  onReady={onDemoCardReady ? () => onDemoCardReady(commander.id) : undefined}
-                  className={index === 0 ? 'commander-peek-card' : `commander-peek-card second fan-${peekSide(player.id)}`}
-                />
-              ))}
-            </Suspense>
-          </button>
-        ))}
         <footer className="game-side game-side-end">
           <span className="turn-summary" aria-live="polite">{turnSummary}</span>
           <p className="round-counter" aria-hidden={!inGame}>{inGame ? `Round ${game.round}` : '\u00a0'}</p>
@@ -658,7 +657,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           commanders={game.players[demoFrame.zoomSeat].commanders}
           onSwap={() => {}}
           origin={null}
-          originAngle={peekAngle(demoFrame.zoomSeat)}
+          originAngle={seatAngle(demoFrame.zoomSeat)}
           still={reduceMotion}
           trackMotion={false}
           autoFocus={false}
@@ -672,7 +671,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
           commanders={game.players[zoom.seat].commanders}
           onSwap={() => dispatch({ type: 'swap-commanders', player: zoom.seat })}
           origin={zoom.origin}
-          originAngle={peekAngle(zoom.seat)}
+          originAngle={seatAngle(zoom.seat)}
           still={reduceMotion}
           onShown={() => setZoom((current) => current && { ...current, shown: true })}
           onClose={() => setZoom(null)}

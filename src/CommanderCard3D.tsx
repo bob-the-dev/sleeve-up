@@ -33,11 +33,12 @@ type Props = {
   /** Reduced motion: a still, face-up card. */
   still: boolean;
   /**
-   * roll: face up (once its image is in), swaying a little, with room to sway around it.
-   * peek: a still, face-up card that fills its box (the in-game corner card).
+   * roll: face up (once its image is in), swaying a little, with room to sway around it (the card on the table).
    * zoom: face up from the start, swaying a little, nearly filling its box (the enlarged card).
    */
-  variant?: "roll" | "peek" | "zoom";
+  variant?: "roll" | "zoom";
+  /** Lying on the table (in game): the sway eases out until the card lies flat and still, and drawing stops. */
+  resting?: boolean;
   className?: string;
   /** Called once the card has been drawn face up (or, without WebGL, once mounted). */
   onReady?: () => void;
@@ -46,9 +47,11 @@ type Props = {
 };
 
 /** How much of the box the card may use (height, width), leaving room for the sway. */
-const FIT = { roll: [1.04, 1.06], peek: [1.02, 1.02], zoom: [1.06, 1.12] } as const;
-/** Sway amplitude per variant (the peek never moves). */
-const SWAY = { roll: 0.25, peek: 0, zoom: 0.35 } as const;
+const FIT = { roll: [1.04, 1.06], zoom: [1.06, 1.12] } as const;
+/** Sway amplitude per variant. */
+const SWAY = { roll: 0.25, zoom: 0.35 } as const;
+/** How long a card takes to settle flat once it rests (ms). */
+const SETTLE_MS = 1200;
 
 const CORNER = 3.2 / 88;
 /** The sleeve's corners are only just rounded (1 mm), well outside the card's. */
@@ -249,16 +252,24 @@ export default function CommanderCard3D({
   className = "commander-3d",
   onReady,
   showBack = false,
+  resting = false,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const readyCallback = useRef(onReady);
   const showBackRef = useRef(showBack);
+  const restingRef = useRef(resting);
+  /** Lays a still card flat, or wakes a settled one to ease into its new pose. */
+  const rest = useRef<(() => void) | null>(null);
   /** Shows the wanted face straight away, for a still card. */
   const showFace = useRef<(() => void) | null>(null);
   useEffect(() => {
     readyCallback.current = onReady;
     showBackRef.current = showBack;
   });
+  useEffect(() => {
+    restingRef.current = resting;
+    rest.current?.();
+  }, [resting]);
   useEffect(() => {
     showFace.current?.();
   }, [showBack]);
@@ -442,7 +453,7 @@ export default function CommanderCard3D({
     let loadedAt: number | null = null;
     const startedAt = performance.now();
     let disposed = false;
-    const isStill = still || variant === "peek";
+    const isStill = still;
     const [fitH, fitW] = FIT[variant];
     const sway = SWAY[variant];
     let ready = false;
@@ -502,18 +513,33 @@ export default function CommanderCard3D({
     resize();
 
     if (isStill) {
-      // Face up when there is a commander, otherwise its back; no motion. The peek lies flat in its corner.
-      const tilt = variant === "peek" ? 0.06 : 1;
-      card.rotation.set(-0.12 * tilt, (imageUrl ? 0 : Math.PI) + 0.18 * tilt, 0);
-      render();
+      // Face up when there is a commander, otherwise its back; no motion. A resting card lies flat.
+      const pose = () => {
+        const tilt = restingRef.current ? 0 : 1;
+        card.rotation.set(-0.12 * tilt, (imageUrl ? 0 : Math.PI) + 0.18 * tilt, 0);
+        render();
+      };
+      rest.current = pose;
+      pose();
     } else {
       // Each card gets its own phase and slightly different speeds, so the seats never sway in unison.
       const phase = Math.random() * 100;
       const speed = [0.9, 0.7, 0.5, 1.1].map(
         (base) => base * (0.8 + Math.random() * 0.4),
       );
-      renderer.setAnimationLoop((now) => {
+      // How far the sway has eased out (0 swaying, 1 flat), and from when.
+      let settled = restingRef.current ? 1 : 0;
+      let settleFrom: { at: number; from: number } | null = null;
+      const frame = (now: number) => {
         const t = (now - startedAt) / 1000 + phase;
+        const target = restingRef.current ? 1 : 0;
+        if (settled !== target) {
+          settleFrom ??= { at: now, from: settled };
+          const step = Math.min(1, (now - settleFrom.at) / SETTLE_MS);
+          settled = settleFrom.from + (target - settleFrom.from) * easeInOut(step);
+          if (step === 1) settleFrom = null;
+        }
+        const amount = sway * (1 - settled);
         // Face up once the image is in, without flipping; the back stays up otherwise.
         const flip = variant === "zoom" || loadedAt !== null ? 1 : 0;
         const wantBack = showBackRef.current && backFaceTexture !== null;
@@ -525,12 +551,18 @@ export default function CommanderCard3D({
           if (progress >= 0.5 && shownBack !== turn.toBack) putFace(turn.toBack);
           if (progress === 1) turn = null;
         }
-        card.rotation.y = Math.PI * (1 - flip) + spin + Math.sin(t * speed[0]) * 0.22 * sway;
-        card.rotation.x = (-0.12 + Math.sin(t * speed[1]) * 0.07) * sway;
-        card.rotation.z = Math.sin(t * speed[2]) * 0.02 * sway;
-        card.position.y = Math.sin(t * speed[3]) * 0.015 * sway;
+        card.rotation.y = Math.PI * (1 - flip) + spin + Math.sin(t * speed[0]) * 0.22 * amount;
+        card.rotation.x = (-0.12 + Math.sin(t * speed[1]) * 0.07) * amount;
+        card.rotation.z = Math.sin(t * speed[2]) * 0.02 * amount;
+        card.position.y = Math.sin(t * speed[3]) * 0.015 * amount;
         render();
-      });
+        // Flat, face up (or without a commander) and not turning: nothing moves any more, so stop drawing.
+        if (settled === 1 && !turn && (loadedAt !== null || !imageUrl)) renderer.setAnimationLoop(null);
+      };
+      rest.current = () => {
+        if (!disposed) renderer.setAnimationLoop(frame);
+      };
+      renderer.setAnimationLoop(frame);
     }
 
     return () => {
@@ -562,6 +594,7 @@ export default function CommanderCard3D({
       frontTexture?.dispose();
       backFaceTexture?.dispose();
       showFace.current = null;
+      rest.current = null;
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();

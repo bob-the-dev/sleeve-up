@@ -90,9 +90,13 @@ export function CommanderZoom({ playerName, commanders, onSwap, origin, originAn
   const end = endAngle + 360 * Math.round((originAngle - endAngle) / 360)
 
   const fromCorner = () => {
-    // Both elements share the board's unrotated coordinate space, including in portrait.
-    const dx = origin!.offsetLeft + origin!.offsetWidth / 2 - box.current!.offsetLeft
-    const dy = origin!.offsetTop + origin!.offsetHeight / 2 - box.current!.offsetTop
+    // Measured on screen, as the card on the table sits in a (turned) seat; the enlarged box's center is its anchor.
+    // In portrait the whole stage is turned a quarter clockwise, so the offset is turned back into its space.
+    const from = origin!.getBoundingClientRect()
+    const to = box.current!.getBoundingClientRect()
+    const x = from.left + from.width / 2 - (to.left + to.width / 2)
+    const y = from.top + from.height / 2 - (to.top + to.height / 2)
+    const [dx, dy] = view.portrait ? [y, -x] : [x, y]
     const scale = origin!.offsetHeight / box.current!.offsetHeight
     return [
       { transform: `translate(-50%, -50%) translate(${dx}px, ${dy}px) rotate(${originAngle}deg) scale(${scale})` },
