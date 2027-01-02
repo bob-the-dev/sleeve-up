@@ -112,7 +112,9 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .pass-zone.seat-4 { grid-area: 2 / 1; justify-self: start; }
 @keyframes pass-in { from { opacity: 0; } }
 /* The controls beside the active square lie over its commander card on the table, so they get a dark backing. */
-.pass-zone { --control-bg: var(--black); }
+.pass-zone { --control-bg: var(--black); pointer-events: none; }
+/* Only the controls catch taps; the rest of the open space lets them through to the commander card below. */
+.pass-zone > * { pointer-events: auto; }
 .pass-turn { width: 3.5rem; height: 3.5rem; border: .125rem solid var(--yellow); border-radius: .375rem; background: var(--control-bg); color: var(--yellow); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
 .pass-turn:hover { background: linear-gradient(rgb(250 202 48 / .1), rgb(250 202 48 / .1)), var(--control-bg); }
 /* The arrow points at the next player (clockwise): to the player's left for seats 1 and 3, across the table for seats 2 and 4. */
@@ -395,7 +397,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 @keyframes start-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.6); } }
 
 .game-screen { position: relative; container-type: size; }
-.game-side { position: relative; z-index: 3; }
+.game-side { position: relative; z-index: 3; pointer-events: none; }
 .commander-swap { position: absolute; top: 50%; left: calc(50% + min(75cqh, 43cqw)); z-index: 1; display: grid; place-items: center; width: 3rem; height: 3rem; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50%; background: var(--yellow); color: var(--black); box-shadow: 0 .3rem 1rem rgb(0 0 0 / .45); cursor: pointer; animation: pass-in .3s ease-out both; }
 .commander-swap svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .commander-swap:focus-visible { outline: .2rem solid var(--white); outline-offset: .2rem; }

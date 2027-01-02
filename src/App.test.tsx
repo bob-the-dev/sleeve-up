@@ -1162,6 +1162,21 @@ it('reads pairing abilities from the rules text and type line', () => {
   expect(canPair(t, n) || canPair(t, w) || canPair(a, k)).toBe(false)
 })
 
+it('keeps a commander turned to its back face until it is turned back or replaced', () => {
+  const [t, k] = [tymna, kraum].map((found) => toCommander(found)!)
+  let state: GameState = { ...newGame(), phase: 'commanders' }
+  state = gameReducer(state, { type: 'set-commanders', commanders: [[t, k], [], [], []] })
+  state = { ...state, phase: 'game', activePlayer: 0, startingPlayer: 0 }
+  expect(gameReducer(state, { type: 'flip-commander', player: 1, commander: t.id })).toBe(state)
+  state = gameReducer(state, { type: 'flip-commander', player: 0, commander: k.id })
+  expect(state.players[0].flipped).toEqual([k.id])
+  state = gameReducer(state, { type: 'swap-commanders', player: 0 })
+  expect(state.players[0].flipped).toEqual([k.id])
+  expect(gameReducer(state, { type: 'flip-commander', player: 0, commander: k.id }).players[0].flipped).toEqual([])
+  state = gameReducer(state, { type: 'change-commanders', player: 0, commanders: [t] })
+  expect(state.players[0].flipped).toEqual([])
+})
+
 it('deals commander damage from the front commander, counted per partner; a background deals none', () => {
   const [t, k, a, n] = [tymna, kraum, abdel, noble].map((found) => toCommander(found)!)
   let state: GameState = { ...newGame(), phase: 'commanders' }

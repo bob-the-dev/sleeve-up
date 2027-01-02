@@ -128,9 +128,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
   const [commanderSeat, setCommanderSeat] = useState(0)
   const [commanderSlot, setCommanderSlot] = useState<0 | 1>(0)
   const [zoom, setZoom] = useState<{ seat: number; closing: boolean } | null>(null)
-  // Faces of double-faced commanders in the enlarged view, back faces looked up for older saves, and how much the
-  // lifted cards are scaled up on screen (they are drawn that much sharper).
-  const [backShown, setBackShown] = useState<string[]>([])
+  // Back faces looked up for older saves, and how much the lifted cards are scaled up on screen (drawn that much sharper).
   const [backLookups, setBackLookups] = useState<Record<string, string | null>>({})
   const [liftScale, setLiftScale] = useState(1)
   const [bracket, setBracket] = useState<number | null>(null)
@@ -521,7 +519,7 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
                           className={`commander-3d${index > 0 ? ' second' : ''}`}
                           still={reduceMotion}
                           resting={inGame && !lifted}
-                          showBack={zoomed && backShown.includes(commander.id)}
+                          showBack={player.flipped?.includes(commander.id) ?? false}
                           resolution={zoomed ? Math.max(1, liftScale) : 1}
                           onClick={lifted && index > 0 && !demoFrame ? () => dispatch({ type: 'swap-commanders', player: player.id }) : undefined}
                           onReady={() => (inGame ? onDemoCardReady?.(commander.id) : markCardReady(`${player.id}:${index}`))}
@@ -682,15 +680,11 @@ function Game({ demoFrame, onDemoCardReady }: { demoFrame?: DemoFrame; onDemoCar
               seat={zoom.seat}
               originAngle={seatAngle(zoom.seat)}
               still={reduceMotion}
-              backShown={backShown}
-              onFlip={(id) => setBackShown((shown) => (shown.includes(id) ? shown.filter((other) => other !== id) : [...shown, id]))}
+              backShown={game.players[zoom.seat].flipped}
+              onFlip={(id) => dispatch({ type: 'flip-commander', player: zoom.seat, commander: id })}
               onBackFound={(id, url) => setBackLookups((known) => ({ ...known, [id]: url }))}
               onScale={setLiftScale}
-              onClosing={() => {
-                // The face resets as the cards go back down.
-                setBackShown([])
-                setZoom((current) => current && { ...current, closing: true })
-              }}
+              onClosing={() => setZoom((current) => current && { ...current, closing: true })}
               onClose={() => setZoom(null)}
             />
           )}

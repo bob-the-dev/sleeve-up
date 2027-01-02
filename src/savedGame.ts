@@ -84,7 +84,7 @@ function isCompatibleGame(value: unknown): value is GameState {
       players.length === seats &&
       players.every(
         (player, id) =>
-          isShape({ name: isString, life: isNumber, commanders: isArrayOf(isCommander), color: isNullable(isHexColor) })(player) &&
+          isShape({ name: isString, life: isNumber, commanders: isArrayOf(isCommander), color: isNullable(isHexColor), flipped: (value) => value === undefined || isArrayOf(isString)(value) })(player) &&
           (player as { id: unknown }).id === id &&
           (player as { commanders: unknown[] }).commanders.length <= 2,
       ),

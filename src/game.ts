@@ -9,6 +9,8 @@ export type Player = {
   commanders: Commander[]
   /** The player's own tile color, overriding the pod palette; null uses the palette's color for their seat. */
   color: string | null
+  /** Ids of this player's double-faced commanders turned to their back face; shown on the table and enlarged. */
+  flipped?: string[]
 }
 
 /** Taps on the same player within this many milliseconds of the previous tap form one life change. */
@@ -130,6 +132,8 @@ export type GameAction =
   | { type: 'load-pod'; pod: Pod }
   | { type: 'set-commanders'; commanders: Commander[][] }
   | { type: 'swap-commanders'; player: number }
+  /** Turns a double-faced commander to its other face; it stays that way, on the table too. */
+  | { type: 'flip-commander'; player: number; commander: string }
   /** Replaces one player's command zone during the game, e.g. after switching decks. */
   | { type: 'change-commanders'; player: number; commanders: Commander[] }
   | { type: 'set-player-color'; player: number; color: string | null }
@@ -331,10 +335,24 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
       if (!player || player.commanders.length < 2 || state.damage) return state
       return { ...state, players: state.players.map((current) => (current === player ? { ...current, commanders: [...current.commanders].reverse() } : current)) }
     }
+    case 'flip-commander': {
+      const player = state.players[action.player]
+      if (state.phase !== 'game' || state.damage || !player?.commanders.some((commander) => commander.id === action.commander)) return state
+      const flipped = player.flipped ?? []
+      const next = flipped.includes(action.commander) ? flipped.filter((id) => id !== action.commander) : [...flipped, action.commander]
+      return { ...state, players: state.players.map((current) => (current === player ? { ...current, flipped: next } : current)) }
+    }
     case 'change-commanders': {
       // Like swapping, not while the damage menu has fixed which commander deals damage.
       if (state.phase !== 'game' || state.damage || !state.players[action.player] || action.commanders.length > 2) return state
-      return { ...state, players: state.players.map((player) => (player.id === action.player ? { ...player, commanders: action.commanders } : player)) }
+      return {
+        ...state,
+        players: state.players.map((player) =>
+          player.id === action.player
+            ? { ...player, commanders: action.commanders, flipped: player.flipped?.filter((id) => action.commanders.some((commander) => commander.id === id)) }
+            : player,
+        ),
+      }
     }
     case 'set-player-color':
       if ((state.phase !== 'commanders' && state.phase !== 'game') || !state.players[action.player] || (action.color !== null && !isHexColor(action.color))) return state
@@ -354,7 +372,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         palette: state.palette,
         bracket: state.bracket,
         damageTracking: state.damageTracking,
-        players: state.players.map((player) => ({ ...player, life: fresh.players[player.id]?.life ?? 40 })),
+        players: state.players.map((player) => ({ ...player, life: fresh.players[player.id]?.life ?? 40, flipped: undefined })),
         rolls: action.rolls,
         activePlayer: highestRoll(action.rolls),
       }
