@@ -69,10 +69,18 @@ button:disabled { cursor: not-allowed; opacity: .48; }
    board's center. Unregistered properties, so the container units resolve against the board where they are used. */
 .board {
   --slab-max: calc(55 * var(--mm));
+  --control-unit: 1rem;
   --tile-h: min(calc((100cqh - var(--board-gap)) / 2), var(--slab-max));
   --tile-w: min(calc((100cqw - var(--board-gap)) / 2), calc(var(--tile-h) * 2), var(--slab-max));
   /* The active square, narrower if needed so Pass, Undo and the menu still fit beside it. */
-  --active-w: min(var(--tile-h), calc(var(--tile-w) - 4rem));
+  --active-w: min(var(--tile-h), calc(var(--tile-w) - 4 * var(--control-unit)));
+}
+@media (hover: hover) and (pointer: fine) {
+  /* Keep the active slab square and make room for its controls even when the physical slab cap is small. */
+  .app-frame:not(.demo-frame) .board {
+    --control-unit: min(1rem, calc(var(--slab-max) / 12.5), calc((100cqw - var(--board-gap)) / 25), calc((100cqh - var(--board-gap)) / 17));
+    --tile-h: min(calc((100cqh - var(--board-gap)) / 2), calc(var(--slab-max) - 4 * var(--control-unit)), calc((100cqw - var(--board-gap)) / 2 - 4 * var(--control-unit)));
+  }
 }
 .board > :is(.player-card, .table-seat, .roll-callout, .pass-zone):is(.player-1, .player-2, .seat-1, .seat-2) { align-self: end; }
 .board > :is(.player-card, .table-seat, .roll-callout, .pass-zone):is(.player-3, .player-4, .seat-3, .seat-4) { align-self: start; }
@@ -106,7 +114,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .player-body { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
 /* Borderless tap zones over the card: 25% per side for every player. */
 .life-zone { position: absolute; z-index: 1; top: 0; bottom: 0; width: 25%; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--white); opacity: .9; }
-.life-zone .life-icon { filter: drop-shadow(0 1px 2px rgb(17 19 20 / .8)); }
+.life-zone .life-icon { width: calc(1.375 * var(--control-unit)); height: calc(1.375 * var(--control-unit)); filter: drop-shadow(0 1px 2px rgb(17 19 20 / .8)); }
 /* The player's name (and commander below it), small at the top of the area, on the side furthest from the board center:
    top-right from the player's point of view for seats 1 and 3, top-left for seats 2 and 4. */
 .player-label { position: absolute; top: .35rem; left: .5rem; width: calc(100% - 1rem); display: flex; align-items: baseline; gap: .25rem; color: var(--white); text-shadow: 0 1px 2px rgb(17 19 20 / .8); pointer-events: none; }
@@ -114,49 +122,50 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .player-name, .player-commander { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-name { flex: 0 1 auto; }
 .player-label:has(.player-commander) .player-name { max-width: 45%; }
-.player-name { font-size: .7rem; font-weight: 500; letter-spacing: .02em; }
-.player-commander { font-size: .58rem; }
+.player-name { font-size: calc(.7 * var(--control-unit)); font-weight: 500; letter-spacing: .02em; }
+.player-commander { font-size: calc(.58 * var(--control-unit)); }
 .life-icon { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 .life-zone-minus { left: 0; }
 .life-zone-plus { right: 0; }
-.player-card.active .life-zone { align-items: flex-end; padding-bottom: .7875rem; }
+.player-card.active .life-zone { align-items: flex-end; padding-bottom: calc(.7875 * var(--control-unit)); }
 /* Same size on every card (based on the board, not the card): Blinker's digits are .637em tall, so .628 of a tile's
    height makes them 40% of it (30% on the active tile, .471); three digits (1.5em wide) still fit the active square. */
 /* A soft, semi-transparent Black drop shadow just below the digits keeps white totals legible on light seat colors. */
 .life-total { color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: min(calc(var(--tile-h) * .628), calc(var(--tile-w) * .42)); line-height: 1; white-space: nowrap; }
 .player-card.active .life-total { font-size: min(calc(var(--tile-h) * .471), calc(var(--active-w) * .42)); }
 .roll-value .life-total { font-size: calc(var(--tile-h) * .25); }
-.pass-zone { width: calc(var(--tile-w) - var(--active-w) - .5rem); height: var(--tile-h); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .5rem; animation: pass-in .45s ease-out both; }
+.pass-zone { width: calc(var(--tile-w) - var(--active-w) - .5 * var(--control-unit)); height: var(--tile-h); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: calc(.5 * var(--control-unit)); animation: pass-in .45s ease-out both; }
 /* The controls sit against the active square (seats 1 and 2 are rotated, so their local start/end are mirrored). */
 .pass-zone.seat-1, .pass-zone.seat-3 { align-items: flex-start; }
 .pass-zone.seat-2, .pass-zone.seat-4 { align-items: flex-end; }
 /* Beside the active square, on the outer side of its area. */
-.pass-zone.seat-1 { grid-area: 1 / 1; justify-self: end; margin-right: calc(var(--active-w) + .5rem); transform: rotate(180deg); }
-.pass-zone.seat-2 { grid-area: 1 / 2; justify-self: start; margin-left: calc(var(--active-w) + .5rem); transform: rotate(180deg); }
-.pass-zone.seat-3 { grid-area: 2 / 2; justify-self: start; margin-left: calc(var(--active-w) + .5rem); }
-.pass-zone.seat-4 { grid-area: 2 / 1; justify-self: end; margin-right: calc(var(--active-w) + .5rem); }
+.pass-zone.seat-1 { grid-area: 1 / 1; justify-self: end; margin-right: calc(var(--active-w) + .5 * var(--control-unit)); transform: rotate(180deg); }
+.pass-zone.seat-2 { grid-area: 1 / 2; justify-self: start; margin-left: calc(var(--active-w) + .5 * var(--control-unit)); transform: rotate(180deg); }
+.pass-zone.seat-3 { grid-area: 2 / 2; justify-self: start; margin-left: calc(var(--active-w) + .5 * var(--control-unit)); }
+.pass-zone.seat-4 { grid-area: 2 / 1; justify-self: end; margin-right: calc(var(--active-w) + .5 * var(--control-unit)); }
 @keyframes pass-in { from { opacity: 0; } }
 /* The controls beside the active square lie over its commander card on the table, so they get a dark backing. */
 .pass-zone { --control-bg: var(--black); pointer-events: none; }
 /* Only the controls catch taps; the rest of the open space lets them through to the commander card below. */
 .pass-zone > * { pointer-events: auto; }
-.pass-turn { width: 3.5rem; height: 3.5rem; border: .125rem solid var(--yellow); border-radius: .375rem; background: var(--control-bg); color: var(--yellow); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .3rem; }
+.pass-turn { width: calc(3.5 * var(--control-unit)); height: calc(3.5 * var(--control-unit)); border: calc(.125 * var(--control-unit)) solid var(--yellow); border-radius: calc(.375 * var(--control-unit)); background: var(--control-bg); color: var(--yellow); font-size: calc(.75 * var(--control-unit)); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(.3 * var(--control-unit)); }
 .pass-turn:hover { background: linear-gradient(rgb(250 202 48 / .1), rgb(250 202 48 / .1)), var(--control-bg); }
 /* The arrow points at the next player (clockwise): to the player's left for seats 1 and 3, across the table for seats 2 and 4. */
-.pass-arrow { width: 1.375rem; height: 1.375rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.pass-arrow { width: calc(1.375 * var(--control-unit)); height: calc(1.375 * var(--control-unit)); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .seat-2 .pass-arrow, .seat-4 .pass-arrow { transform: rotate(90deg); }
 /* Undo sits below Pass from the active player's point of view: smaller and quieter, since it is the less common action. */
-.undo { width: 3.5rem; height: 2.25rem; border: .0625rem solid rgb(255 255 255 / .35); border-radius: .375rem; background: var(--control-bg); color: var(--white); font-size: .55rem; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; }
-.undo svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.undo { width: calc(3.5 * var(--control-unit)); height: calc(2.25 * var(--control-unit)); border: calc(.0625 * var(--control-unit)) solid rgb(255 255 255 / .35); border-radius: calc(.375 * var(--control-unit)); background: var(--control-bg); color: var(--white); font-size: calc(.55 * var(--control-unit)); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(.1 * var(--control-unit)); }
+.undo svg { width: var(--control-unit); height: var(--control-unit); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .undo:hover:not(:disabled) { background: linear-gradient(rgb(255 255 255 / .08), rgb(255 255 255 / .08)), var(--control-bg); }
 .undo:disabled, .pass-turn:disabled { opacity: 1; color: rgb(255 255 255 / .3); border-color: rgb(255 255 255 / .12); }
 .undo.demo-undo { border-color: var(--yellow); color: var(--yellow); box-shadow: 0 0 0 .2rem var(--yellow); opacity: 1; }
 /* Damage menu. The sword opens it with this player as the source; it sits centered on the area's bottom edge, above the life zones. */
-.damage-open { position: absolute; z-index: 2; bottom: .35rem; left: 50%; transform: translateX(-50%); width: 2.25rem; height: 2.25rem; padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
+.damage-open { position: absolute; z-index: 2; bottom: calc(.35 * var(--control-unit)); left: 50%; transform: translateX(-50%); width: calc(2.25 * var(--control-unit)); height: calc(2.25 * var(--control-unit)); padding: 0; border: 1.5px solid rgb(255 255 255 / .55); border-radius: 50%; background: rgb(17 19 20 / .3); color: var(--white); display: flex; align-items: center; justify-content: center; }
 .damage-open svg, .damage-close svg, .player-out svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.damage-open svg { width: calc(1.125 * var(--control-unit)); height: calc(1.125 * var(--control-unit)); }
 /* While open, the X replaces the sword at the center of the board, filled with the source's seat color. */
-.damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 3rem; height: 3rem; padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
-.damage-close svg { width: 1.375rem; height: 1.375rem; stroke-width: 2.75; }
+.damage-close { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); width: calc(3 * var(--control-unit)); height: calc(3 * var(--control-unit)); padding: 0; border: 3px solid var(--black); border-radius: 50%; color: var(--white); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--white); animation: pass-in .25s ease-out both; }
+.damage-close svg { width: calc(1.375 * var(--control-unit)); height: calc(1.375 * var(--control-unit)); stroke-width: 2.75; }
 .damage-close.seat-1 { background: var(--seat-1); color: var(--seat-ink-1); }
 .damage-close.seat-2 { background: var(--seat-2); color: var(--seat-ink-2); }
 .damage-close.seat-3 { background: var(--seat-3); color: var(--seat-ink-3); }
@@ -164,45 +173,45 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .player-card.damage-source { border-color: var(--white); }
 /* On a 3D slab the outline is drawn inside its flat top instead of around the (larger) layout box. */
 .has-slabs > .player-card.damage-source { border-color: transparent; }
-.has-slabs > .player-card.damage-source::after { content: ""; position: absolute; inset: calc(.75rem - 2px); border: 2px solid var(--white); border-radius: .375rem; pointer-events: none; }
+.has-slabs > .player-card.damage-source::after { content: ""; position: absolute; inset: calc(.75 * var(--control-unit) - 2px); border: 2px solid var(--white); border-radius: calc(.375 * var(--control-unit)); pointer-events: none; }
 /* Tracker columns (A commander, B combat, C non-combat, D poison; only C and D off turn) fill the area below the name; a thin life strip runs underneath. */
-.damage-trackers { position: absolute; inset: 1.35rem .15rem .15rem; display: flex; flex-direction: column; gap: .25rem; }
+.damage-trackers { position: absolute; inset: calc(1.35 * var(--control-unit)) calc(.15 * var(--control-unit)) calc(.15 * var(--control-unit)); display: flex; flex-direction: column; gap: calc(.25 * var(--control-unit)); }
 /* A carousel: each tracker takes 40% of the area's width, and the track only moves with the chevrons (it never scrolls).
    Past the first position it shifts by whole trackers, less half the spare 20%, so the two fully visible ones sit centered. */
-.damage-tracker-list { --gap: .25rem; position: relative; flex: 1; min-height: 0; }
+.damage-tracker-list { --gap: calc(.25 * var(--control-unit)); position: relative; flex: 1; min-height: 0; }
 .damage-tracker-viewport { height: 100%; overflow: clip; }
 .damage-tracker-track { height: 100%; display: flex; gap: var(--gap); transform: translateX(calc(-1 * (var(--offset) * (40% + var(--gap)) - var(--centered) * (10% - var(--gap) / 2)))); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
 .damage-tracker-track > .damage-tracker { flex: 0 0 40%; }
-.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: 1.75rem; height: 1.75rem; padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: var(--black); color: var(--white); display: flex; align-items: center; justify-content: center; }
-.tracker-chevron svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.tracker-chevron { position: absolute; z-index: 1; top: 50%; width: calc(1.75 * var(--control-unit)); height: calc(1.75 * var(--control-unit)); padding: 0; transform: translateY(-50%); border: 0; border-radius: 50%; background: var(--black); color: var(--white); display: flex; align-items: center; justify-content: center; }
+.tracker-chevron svg { width: calc(1.125 * var(--control-unit)); height: calc(1.125 * var(--control-unit)); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .tracker-chevron-prev { left: 0; }
 .tracker-chevron-next { right: 0; }
 /* On a slab the list sits .9rem in from the area; the chevrons move out to just inside the tile's visible edge. */
-.has-slabs .tracker-chevron-prev { left: -.4rem; }
-.has-slabs .tracker-chevron-next { right: -.4rem; }
+.has-slabs .tracker-chevron-prev { left: calc(-.4 * var(--control-unit)); }
+.has-slabs .tracker-chevron-next { right: calc(-.4 * var(--control-unit)); }
 /* The 3D slab's flat top is inset by its bevel (8px), so the trackers move in to stay on it, inside the damage-source outline. */
-.has-slabs .damage-trackers { inset: 1.6rem .9rem .9rem; }
-.has-slabs .player-label { top: .55rem; left: .9rem; width: calc(100% - 1.8rem); }
-.has-slabs .player-1 .player-label, .has-slabs .player-3 .player-label { left: auto; right: .9rem; }
+.has-slabs .damage-trackers { inset: calc(1.6 * var(--control-unit)) calc(.9 * var(--control-unit)) calc(.9 * var(--control-unit)); }
+.has-slabs .player-label { top: calc(.55 * var(--control-unit)); left: calc(.9 * var(--control-unit)); width: calc(100% - 1.8 * var(--control-unit)); }
+.has-slabs .player-1 .player-label, .has-slabs .player-3 .player-label { left: auto; right: calc(.9 * var(--control-unit)); }
 /* Commander damage (Black) and poison (green) fill their panel from the bottom, with a sharp edge, in proportion to lethal (21 and 10). */
 @property --fill { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 .damage-tracker { --fill-color: transparent; min-height: 0; display: flex; flex-direction: column; align-items: stretch; border-radius: 6px; background: linear-gradient(to top, var(--fill-color) var(--fill), rgb(17 19 20 / .18) var(--fill)); transition: --fill .25s ease-out; }
 .tracker-commander { --fill-color: rgb(17 19 20 / .85); }
 .tracker-poison { --fill-color: #2f9e44; }
 .tracker-step { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--on-card); opacity: .8; display: flex; align-items: center; justify-content: center; }
-.tracker-step .life-icon { width: 1rem; height: 1rem; }
-.tracker-value { display: flex; flex-direction: column; align-items: center; gap: .1rem; color: var(--white); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 .25rem; }
-.tracker-count { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: 1.15rem; text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-variant-numeric: tabular-nums; }
-.damage-life { padding: .1rem 0; border-radius: 4px; background: rgb(17 19 20 / .3); color: var(--white); font-size: .62rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.tracker-step .life-icon { width: var(--control-unit); height: var(--control-unit); }
+.tracker-value { display: flex; flex-direction: column; align-items: center; gap: calc(.1 * var(--control-unit)); color: var(--white); line-height: 1; pointer-events: none; max-width: 100%; padding: 0 calc(.25 * var(--control-unit)); }
+.tracker-count { font-family: Blinker, Roboto, system-ui, sans-serif; font-weight: 600; font-size: calc(1.15 * var(--control-unit)); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); font-variant-numeric: tabular-nums; }
+.damage-life { padding: calc(.1 * var(--control-unit)) 0; border-radius: 4px; background: rgb(17 19 20 / .3); color: var(--white); font-size: calc(.62 * var(--control-unit)); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 /* Eliminated players dim like roll losers and show a skull with the reason on their bottom edge; ± still work for corrections. */
 .player-card.eliminated { box-shadow: inset 0 0 0 100rem rgb(17 19 20 / .6); }
 .eliminated .player-label { opacity: .5; }
-.player-out { display: flex; align-items: center; gap: .5rem; color: var(--white); font-size: .9rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
-.player-out svg { width: 1.6rem; height: 1.6rem; }
+.player-out { display: flex; align-items: center; gap: calc(.5 * var(--control-unit)); color: var(--white); font-size: calc(.9 * var(--control-unit)); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.player-out svg { width: calc(1.6 * var(--control-unit)); height: calc(1.6 * var(--control-unit)); }
 /* The game menu (☰) sits below Undo, quieter still; its list opens upward over Pass and Undo, facing the active player. */
 .game-menu { position: relative; }
-.game-menu-toggle { width: 3.5rem; height: 1.75rem; border: 0; border-radius: .375rem; background: var(--control-bg, transparent); color: rgb(255 255 255 / .6); display: flex; align-items: center; justify-content: center; }
-.game-menu-toggle svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+.game-menu-toggle { width: calc(3.5 * var(--control-unit)); height: calc(1.75 * var(--control-unit)); border: 0; border-radius: calc(.375 * var(--control-unit)); background: var(--control-bg, transparent); color: rgb(255 255 255 / .6); display: flex; align-items: center; justify-content: center; }
+.game-menu-toggle svg { width: calc(1.125 * var(--control-unit)); height: calc(1.125 * var(--control-unit)); fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 .game-menu-toggle:hover, .game-menu-toggle[aria-expanded="true"] { background: linear-gradient(rgb(255 255 255 / .08), rgb(255 255 255 / .08)), var(--control-bg); color: var(--white); }
 .game-menu-list { position: absolute; z-index: 4; bottom: calc(100% + .35rem); left: 50%; transform: translateX(-50%); min-width: 8rem; padding: .25rem; border: 1px solid rgb(255 255 255 / .2); border-radius: 6px; background: var(--black); box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / .5); display: flex; flex-direction: column; }
 .game-menu-list button { padding: .6rem .75rem; border: 0; border-radius: 4px; background: transparent; color: var(--white); font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; text-align: left; white-space: nowrap; }
@@ -215,7 +224,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .undo-toast { max-width: 60%; margin: 0; padding: .6rem 1.1rem; border-radius: 999px; background: rgb(17 19 20 / .92); color: var(--white); box-shadow: 0 .3rem 1.2rem rgb(0 0 0 / .5); font-size: .9rem; font-weight: 700; text-align: center; animation: undo-toast 2.5s ease-out both; }
 @keyframes undo-toast { 0% { opacity: 0; transform: scale(.92); } 8%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 /* Beside the digits, centered on their ink (the total is lifted so its ink is centered). */
-.life-delta { position: absolute; top: 50%; left: 100%; transform: translateY(-50%); margin-left: .3rem; font-family: Roboto, system-ui, sans-serif; font-size: 1rem; font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.life-delta { position: absolute; top: 50%; left: 100%; transform: translateY(-50%); margin-left: calc(.3 * var(--control-unit)); font-family: Roboto, system-ui, sans-serif; font-size: var(--control-unit); font-weight: 700; line-height: 1; color: var(--white); text-shadow: 0 .06em .05em rgb(17 19 20 / .5); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .round-counter { text-align: center; margin: .3rem 0 0; }
 
 @media (hover: hover) and (pointer: fine) {
@@ -395,7 +404,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .dice-tray-marker { position: absolute; width: 0; height: 0; }
 /* The die shows the number; keep it for assistive technology only. */
 .roll-value:has(.roll-die) > .life-total { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.roll-label { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
+.roll-label { font-size: calc(.7 * var(--control-unit)); font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--on-card); }
 /* "Goes first", laid over the top of the winning die once it is put down. The callout covers the winner's area like
    its card (same grid cell, width and rotation) so the label lines up with the die's slot, above the dice canvas. */
 .roll-callout { position: relative; z-index: 3; width: var(--tile-w); height: var(--tile-h); pointer-events: none; --pad: calc(.25rem + 2px); }
